@@ -8,8 +8,8 @@
 
 | 项目 Project | 用途 Purpose | 平台 Platform |
 |---|---|---|
-| [PS_DualSound](PS_DualSound/) | DualSense 震动留在手柄，游戏声音分到任意音箱，支持有线和蓝牙<br>*Keep DualSense haptics on the pad, game audio on any speaker (USB & Bluetooth)* | Windows |
-| [NBA Stream Desktop](NBA_Stream/) | 查看 NBA 赛程和阵容，关注比赛并在开赛前 5 分钟收到提醒，检查直播线路<br>*NBA schedules, lineups, tip-off reminders and stream checks* | Windows |
+| [🎮 PS_DualSound](PS_DualSound/) | DualSense 震动留在手柄，游戏声音分到任意音箱，支持有线和蓝牙<br>*Keep DualSense haptics on the pad, game audio on any speaker (USB & Bluetooth)* | Windows |
+| [🏀 NBA Stream Desktop](NBA_Stream/) | 查看 NBA 赛程和阵容，关注比赛并在开赛前 5 分钟收到提醒，检查直播线路<br>*NBA schedules, lineups, tip-off reminders and stream checks* | Windows |
 
 ## 结构 Structure
 

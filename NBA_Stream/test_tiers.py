@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import live_core as core
 
 async def scenario():
-    now=dt.datetime.now(core.SYD)
+    now=dt.datetime.now(dt.timezone.utc)
     rows=[dict(path=str(i),state=s,time=now+dt.timedelta(minutes=m))
           for i,(s,m) in enumerate([(1,16),(1,14),(2,0),(1,200),(3,-300),(2,0),(2,0)])]
     urls=['late','soon','live','follow','final','live','cached']

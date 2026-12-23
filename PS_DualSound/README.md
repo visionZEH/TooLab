@@ -1,6 +1,6 @@
 <img src="ps_dualsound.png" width="96" alt="PS_DualSound icon">
 
-# PS_DualSound
+# 🎮 PS_DualSound
 
 **震动留在手柄，声音去你想要的音箱。**
 

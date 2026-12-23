@@ -13,17 +13,17 @@ def official(url):
     r=requests.get(url,headers=HEAD,timeout=8)
     r.raise_for_status()
     return json.loads(re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>',r.text,re.S)[1])['props']['pageProps']
-def games(day):
+def games(day,zone=None):
     try:
         out={}
-        for date in (day-dt.timedelta(days=1),day):
+        for date in eastern_dates(day,zone):
             data=official(f'https://www.nba.com/games?date={date}')
             if data['selectedDate']!=str(date) or data.get('hasError'): raise ValueError()
             for mod in data['gameCardFeed']['modules']:
                 for card in mod.get('cards',[]):
                     g=card.get('cardData',{})
                     if not g.get('gameId'):continue
-                    t=dt.datetime.fromisoformat(g['gameTimeUtc']).astimezone(SYD)
+                    t=dt.datetime.fromisoformat(g['gameTimeUtc']).astimezone(zone)
                     if t.date()!=day:continue
                     teams=[g['awayTeam'],g['homeTeam']]
                     a,b=[x['teamTricode'].lower() for x in teams]
@@ -31,7 +31,7 @@ def games(day):
                     out[gid]=dict(id=gid,time=t,names=[x['teamName'] for x in teams],scores=[x['score'] for x in teams],state=g['gameStatus'],status=g['gameStatusText'],logos=[f"https://cdn.nba.com/logos/nba/{x['teamId']}/primary/L/logo.svg" for x in teams],url=f'https://www.nba.com/game/{a}-vs-{b}-{gid}/box-score',path=f'/embed/nba/{t.astimezone(ET):%Y-%m-%d}/{a}-{b}')
         if out:return sorted(out.values(),key=lambda g:g['time'])
     except Exception:pass
-    return espn_games(day)
+    return espn_games(day,zone)
 import logging
 from logging.handlers import RotatingFileHandler
 log=logging.getLogger("games")
@@ -93,7 +93,10 @@ class App(QWidget):
         self.theme()
         self.theme_timer=QTimer(self);self.theme_timer.timeout.connect(self.theme);self.theme_timer.start(1800)
         self.gen=0;self.token=0;self.rows=[];self.current=None;self.cache={};self.pool=concurrent.futures.ThreadPoolExecutor(6)
-        self.day=dt.datetime.now(SYD).date();self.today=self.day
+        self.zone=None
+        self.zone_busy=False
+        self.day=self.local_now().date();self.today=self.day
+        self.pending=True
         root=QVBoxLayout(self);root.setContentsMargins(0,0,0,0);root.setSpacing(0)
         top,t=box(root,True,(18,9,28,9),8);top.setObjectName('top')
         label(t,'NBA STREAM',23,True,'white','Segoe UI');t.addStretch()
@@ -101,7 +104,7 @@ class App(QWidget):
         _,body=box(root,True,(24,20,24,18),24);left,l=box(body,False,0,14);body.setStretch(0,10)
         _,nav=box(l,True,0,4)
         btn(nav,'‹',lambda:self.shift(-1));self.date=label(nav,'',28,False,'#172130','Segoe UI Semibold')
-        btn(nav,'›',lambda:self.shift(1));nav.addStretch();btn(nav,'Today',lambda:self.shift(0));btn(nav,'Refresh',self.refresh)
+        btn(nav,'›',lambda:self.shift(1));nav.addStretch();btn(nav,'Today',lambda:self.shift(0));btn(nav,'Refresh',self.locate)
         self.list=scroll(l);self.progress=label(l,'',12,False,'#5d6979')
         side,r=box(body,False,(20,16,20,14),8);side.setObjectName('side');body.setStretch(1,10)
         self.title=label(r,'Lineups',28,False,'#172130','Segoe UI Semibold');self.sub=label(r,'',13,False,'#53647c')
@@ -112,8 +115,36 @@ class App(QWidget):
         self.buttons=[btn(actions,'Watch',lambda:self.play('auto')),btn(actions,'Open in browser',lambda:self.play('web')),btn(actions,'Copy link',lambda:self.play('copy'))]
         self.buttons[0].setObjectName('watch');actions.setStretch(1,1)
         self.verified={}
+        for b in self.buttons:b.setEnabled(False)
         self.setup_tray()
-        self.timer=QTimer(self);self.timer.timeout.connect(self.periodic);self.timer.start(300000);self.refresh()
+        self.timer=QTimer(self);self.timer.timeout.connect(self.periodic);self.timer.start(300000)
+        self.zone_timer=QTimer(self)
+        self.zone_timer.timeout.connect(lambda:self.locate(background=True))
+        self.zone_timer.start(3600000)
+        self.locate()
+
+    def local_now(self):
+        return dt.datetime.now(dt.timezone.utc).astimezone(self.zone)
+
+    def zone_label(self):
+        return self.zone.key if self.zone else 'System time'
+
+    def locate(self,background=False):
+        if self.zone_busy:return
+        self.zone_busy=True
+        if not background:self.progress.setText('Detecting time zone…')
+        def apply(zone):
+            self.zone_busy=False
+            if isinstance(zone,Exception):zone=None
+            changed=zone!=self.zone
+            self.zone=zone
+            if self.day==self.today:self.day=self.local_now().date()
+            self.today=self.local_now().date()
+            self.update_follows()
+            self.check_alerts()
+            if not background or (changed and self.isVisible()):
+                self.refresh(automatic=background)
+        self.job(ip_zone,apply)
     def theme(self):
         import winreg,ctypes
         try:
@@ -176,7 +207,7 @@ class App(QWidget):
         if url in self.cache:w.setPixmap(self.cache[url].scaledToWidth(size,Qt.SmoothTransformation))
         elif url:self.job(lambda:requests.get(url,timeout=7).content,draw,True)
     def shift(self,n):
-        self.day=self.day+dt.timedelta(days=n) if n else dt.datetime.now(SYD).date();self.refresh()
+        self.day=self.day+dt.timedelta(days=n) if n else self.local_now().date();self.refresh()
     def setup_tray(self):
         self.settings=QSettings('NBA Stream','Desktop')
         self.followed=json.loads(self.settings.value('followed','{}'))
@@ -196,7 +227,6 @@ class App(QWidget):
         self.reminder=QTimer(self)
         self.reminder.timeout.connect(self.check_alerts)
         self.reminder.start(5000)
-        self.check_alerts()
 
     def restore(self):
         hidden=not self.isVisible()
@@ -206,7 +236,8 @@ class App(QWidget):
 
     def open_alert(self):
         if self.alert:
-            self.current,self.day=self.alert
+            self.current,stamp=self.alert
+            self.day=dt.datetime.fromtimestamp(stamp,self.zone).date()
             self.showNormal();self.raise_();self.activateWindow();self.refresh()
         else:self.restore()
 
@@ -216,20 +247,20 @@ class App(QWidget):
         self.follows.clear()
         if not self.followed:self.follows.addAction('No upcoming games').setEnabled(False)
         for key,item in sorted(self.followed.items(),key=lambda pair:pair[1]['tip']):
-            tip=dt.datetime.fromtimestamp(item['tip'],SYD)
+            tip=dt.datetime.fromtimestamp(item['tip'],self.zone)
             self.follows.addAction(f"{tip:%b %d %H:%M}  {item['name']}",lambda checked=False,k=key:self.open_game(k))
         self.tray.setToolTip(f'NBA Stream • {len(self.followed)} following • 5 min alerts')
 
     def open_game(self,key):
         item=self.followed.get(key)
         if item:
-            self.alert=(key,dt.datetime.fromtimestamp(item['tip'],SYD).date())
+            self.alert=(key,item['tip'])
             self.open_alert()
 
     def toggle_follow(self,g):
         key=g['path']
         if key in self.followed:del self.followed[key]
-        elif g['time']>dt.datetime.now(SYD):
+        elif g['time'].timestamp()>time.time():
             self.followed[key]=dict(tip=g['time'].timestamp(),name=' @ '.join(g['names']),sent=False)
         g['follow'].setText('Following' if key in self.followed else '+ Follow')
         self.update_follows()
@@ -248,7 +279,8 @@ class App(QWidget):
         self.check_alerts()
 
     def check_alerts(self):
-        now=dt.datetime.now(SYD).timestamp()
+        if self.zone_busy:return
+        now=time.time()
         due=[]
         changed=False
         for key,item in list(self.followed.items()):
@@ -263,8 +295,8 @@ class App(QWidget):
         if due:
             due.sort(key=lambda pair:pair[1]['tip'])
             key,item=due[0]
-            self.alert=(key,dt.datetime.fromtimestamp(item['tip'],SYD).date())
-            lines=[f"{g['name']}  {dt.datetime.fromtimestamp(g['tip'],SYD):%H:%M}" for _,g in due]
+            self.alert=(key,item['tip'])
+            lines=[f"{g['name']}  {dt.datetime.fromtimestamp(g['tip'],self.zone):%H:%M}" for _,g in due]
             self.tray.showMessage('NBA Stream • Tip-off soon','\n'.join(lines),QSystemTrayIcon.Information,15000)
         if changed:self.update_follows()
 
@@ -275,12 +307,12 @@ class App(QWidget):
         QApplication.quit()
 
     def periodic(self):
-        now=dt.datetime.now(SYD).date()
+        now=self.local_now().date()
         if self.day==self.today:self.day=now
         self.today=now
-        for day in {dt.datetime.fromtimestamp(i['tip'],SYD).date() for i in self.followed.values()}:
+        for day in {dt.datetime.fromtimestamp(i['tip'],self.zone).date() for i in self.followed.values()}:
             if day!=self.day or not self.isVisible():
-                self.job(lambda d=day:games(d),self.sync_tips)
+                self.job(lambda d=day,z=self.zone:games(d,z),self.sync_tips)
         if self.isVisible() and not self.pending:self.refresh(automatic=True)
 
 
@@ -291,18 +323,18 @@ class App(QWidget):
         self.oldscroll=(self.current,self.list.verticalScrollBar().value(),self.panel.verticalScrollBar().value())
         self.gen+=1;gen=self.gen;self.token+=1;day=self.day;self.pending=True
         self.date.setText(QLocale(QLocale.English).toString(QDate(day.year,day.month,day.day),'ddd, MMM d').upper())
-        self.info.setText('Sydney time')
+        self.info.setText(self.zone_label())
         self.rows=[];self.cards=[];self.route.hide();self.source=None;self.title.setText('Lineups');self.sub.clear();self.note.clear()
         for b in self.buttons:b.setEnabled(False)
         self.panel.takeWidget();self.list.takeWidget();self.progress.setText('Loading games…')
-        self.job(lambda:games(day),lambda rows:self.populate(gen,rows))
+        self.job(lambda z=self.zone:games(day,z),lambda rows:self.populate(gen,rows))
     def populate(self,gen,rows):
         if gen!=self.gen:return
         if isinstance(rows,Exception) or not rows:
             self.progress.setText('Could not load games. Try Refresh.' if rows else 'No games scheduled');self.pending=False;return
         self.sync_tips(rows)
         self.rows=rows;wrap,l=box(pad=(0,0,8,0),gap=8);self.list.setWidget(wrap)
-        self.info.setText(('NBA.com' if 'url' in rows[0] else 'ESPN')+f'     {len(rows)} games     Sydney time     {self.day.year}')
+        self.info.setText(('NBA.com' if 'url' in rows[0] else 'ESPN')+f'     {len(rows)} games     {self.zone_label()}     {self.day.year}')
         for i,g in enumerate(rows):
             g['streams']={}
             g['checks']={'88': 'Checking'}
@@ -316,7 +348,7 @@ class App(QWidget):
                 label(row,g['scores'][j] if g['state']!=1 else '',32,False,'#101927','Segoe UI Semibold')
             state,h=box(v,False,(10,0,0,0),5);state.setFixedWidth(138);h.setAlignment(Qt.AlignVCenter)
             live=g['state']==2
-            if g['state']==1 and g['time']>dt.datetime.now(SYD):
+            if g['state']==1 and g['time'].timestamp()>time.time():
                 b=btn(h,'Following' if g['path'] in self.followed else '+ Follow',lambda game=g:self.toggle_follow(game))
                 b.setFixedHeight(26)
                 b.setStyleSheet('padding: 2px; text-align:left; font-weight:bold;')
@@ -353,7 +385,7 @@ class App(QWidget):
                     summary=f'Links {discovery:.1f}s  •  Total {total:.1f}s  •  {probes} checked  •  {cached} cached  •  {deferred} deferred'
                     log.info(summary)
                     self.progress.setToolTip(summary)
-                    self.progress.setText(f'Updated {dt.datetime.now(SYD):%H:%M}   •   {total:.1f}s')
+                    self.progress.setText(f'Updated {self.local_now():%H:%M}   •   {total:.1f}s')
                 elif isinstance(result,Exception):log.warning('Discovery failed %s',type(result).__name__)
                 for i,g in enumerate(rows):
                     for s in g['checks']:
@@ -370,7 +402,7 @@ class App(QWidget):
         g['badge'].setText('HD ready' if count else state)
         if self.idx==i:self.controls()
         total=sum(len(row['checks']) for row in self.rows);done=sum(v!='Checking' for row in self.rows for v in row['checks'].values());self.pending=done<total
-        self.progress.setText(f'Checking streams   {done}/{total}' if self.pending else 'Updated '+dt.datetime.now(SYD).strftime('%H:%M')+'     Auto-refresh every 5 min')
+        self.progress.setText(f'Checking streams   {done}/{total}' if self.pending else 'Updated '+self.local_now().strftime('%H:%M')+'     Auto-refresh every 5 min')
     def controls(self):
         checks=self.rows[self.idx]['checks']
         self.available=[k for k,v in checks.items() if v=='Ready']
@@ -399,7 +431,7 @@ class App(QWidget):
     def players(self,token,g,data):
         if token!=self.token:return
         source='NBA.com' if 'url' in g else 'ESPN'
-        self.sub.setText(f'Lineups     {source}     {dt.datetime.now(SYD):%H:%M}')
+        self.sub.setText(f'Lineups     {source}     {self.local_now():%H:%M}')
         wrap,l=box(pad=(0,0,8,0),gap=3);self.panel.setWidget(wrap)
         if isinstance(data,Exception):
             log.warning('Lineup unavailable: %s',type(data).__name__);label(l,'Lineup unavailable. Select the game again to retry.');data=[]

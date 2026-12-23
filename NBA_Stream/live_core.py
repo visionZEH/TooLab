@@ -13,7 +13,26 @@ import io
 from zoneinfo import ZoneInfo
 
 ET = ZoneInfo('America/New_York')
-SYD = ZoneInfo('Australia/Sydney')
+
+def ip_zone():
+    import requests
+    for url in ('https://ipinfo.io/timezone','https://ipwho.is/?fields=success,timezone.id'):
+        try:
+            response=requests.get(url,timeout=2,allow_redirects=False)
+            response.raise_for_status()
+            name=response.text.strip() if url.endswith('/timezone') else response.json()['timezone']['id']
+            if isinstance(name,str) and 0<len(name)<=80:
+                return ZoneInfo(name)
+        except (requests.RequestException,KeyError,TypeError,ValueError,OSError):
+            pass
+    return None  # astimezone(None) uses the OS timezone at the given instant.
+
+
+def eastern_dates(day,zone):
+    start=dt.datetime.combine(day,dt.time.min,zone).astimezone(ET).date()
+    end=dt.datetime.combine(day,dt.time.max,zone).astimezone(ET).date()
+    return [start+dt.timedelta(days=i) for i in range((end-start).days+1)]
+
 API = 'https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates={}&limit=100'
 ALIASES = {'NY': 'NYK', 'NO': 'NOP', 'SA': 'SAS', 'GS': 'GSW', 'UTAH': 'UTA', 'WSH': 'WAS', 'PHO': 'PHX'}
 
@@ -161,7 +180,7 @@ def priority(game,followed,now):
     if game['state']==3:return None
     if game['path'] in followed:return 0
     if game['state']==2:return 1
-    seconds=(game['time']-now).total_seconds()
+    seconds=game['time'].timestamp()-now.timestamp()
     return 2 if -3600<=seconds<=900 else None
 
 
@@ -180,7 +199,7 @@ async def test_sources(rows,report,found,stale=lambda:False,reuse=None,followed=
             results=await discover(browser,rows,stale)
             if stale():return
             found(results)
-            now=dt.datetime.now(SYD)
+            now=dt.datetime.now(dt.timezone.utc)
             queue={}
             cached=deferred=0
             for i,(links,_) in enumerate(results):
@@ -222,19 +241,15 @@ async def test_sources(rows,report,found,stale=lambda:False,reuse=None,followed=
             return elapsed,time.monotonic()-start,len(queue),cached,deferred
         finally:await browser.close()
 
-def espn_games(day):
+def espn_games(day,zone=None):
     results = {}
-    # A Sydney calendar day spans two US Eastern calendar dates.
-    start = dt.datetime.combine(day, dt.time.min, SYD).astimezone(ET).date()
-    end = dt.datetime.combine(day + dt.timedelta(days=1), dt.time.min, SYD).astimezone(ET).date()
-    for offset in range((end-start).days+1):
-        d = start + dt.timedelta(days=offset)
+    for d in eastern_dates(day,zone):
         req = urllib.request.Request(API.format(d.strftime('%Y%m%d')), headers={'User-Agent': 'Mozilla/5.0'})
         with urllib.request.urlopen(req, timeout=15) as response:
             data = json.load(response)
         for event in data.get('events', []):
             stamp = dt.datetime.fromisoformat(event['date'].replace('Z', '+00:00'))
-            if stamp.astimezone(SYD).date() != day:
+            if stamp.astimezone(zone).date() != day:
                 continue
             c = event['competitions'][0]['competitors']
             away = next(x for x in c if x['homeAway'] == 'away')
@@ -244,7 +259,7 @@ def espn_games(day):
                 return ALIASES.get(s, s).lower()
             slug = code(away) + '-' + code(home)
             event_day = stamp.astimezone(ET).strftime('%Y-%m-%d')
-            results[event['id']] = {'id':event['id'],'names':[x['team']['name'] for x in (away,home)],'scores':[x.get('score','–') for x in (away,home)],'state':{'pre':1,'in':2,'post':3}.get(event['status']['type']['state'],1), 'away_logo':away['team'].get('logo',''), 'home_logo':home['team'].get('logo',''), 'time': stamp.astimezone(SYD), 'away': away['team']['displayName'],
+            results[event['id']] = {'id':event['id'],'names':[x['team']['name'] for x in (away,home)],'scores':[x.get('score','–') for x in (away,home)],'state':{'pre':1,'in':2,'post':3}.get(event['status']['type']['state'],1), 'away_logo':away['team'].get('logo',''), 'home_logo':home['team'].get('logo',''), 'time': stamp.astimezone(zone), 'away': away['team']['displayName'],
                 'home': home['team']['displayName'], 'status': event['status']['type']['shortDetail'],
                 'path': f'/embed/nba/{event_day}/{slug}'}
     return sorted(results.values(), key=lambda x:x['time'])

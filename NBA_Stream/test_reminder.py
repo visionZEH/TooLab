@@ -7,11 +7,13 @@ with TemporaryDirectory() as tmp:
  settings=n.QSettings(tmp+'/test.ini',n.QSettings.IniFormat)
  n.QSettings=lambda *args:settings
  w=n.App()
+ w.zone_busy=False
+ w.refresh()
  w.show()
  app.processEvents()
  print('Tray',w.tray.isVisible(),w.tray.isSystemTrayAvailable(),w.tray.supportsMessages())
  w.tray.showMessage=Mock()
- g=dict(path='test',names=['A','B'],time=n.dt.datetime.now(n.SYD)+n.dt.timedelta(minutes=6),state=1,logos=['',''])
+ g=dict(path='test',names=['A','B'],time=w.local_now()+n.dt.timedelta(minutes=6),state=1,logos=['',''])
  w.populate(w.gen,[g])
  g['follow'].click()
  assert len(w.followed)==1 and not w.tray.showMessage.called
