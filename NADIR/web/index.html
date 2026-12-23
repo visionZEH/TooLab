@@ -13,12 +13,13 @@
 </head>
 <body>
 <canvas id="gl"></canvas>
-<div id="title">NADIR</div>
+<div id="title"></div>
 <script src="orbit.js"></script>
 <script src="satinfo.js"></script>
 <script>
+let waiting = 0; // the title spins until the first picture is ready
 const $ = id => document.getElementById(id), O = Orbit, HOUR = 3600000, D = Math.PI / 180;
-const fail = m => { $("title").textContent = m; $("title").style.cssText = "opacity:1;font-size:16px;letter-spacing:0"; throw new Error(m); };
+const fail = m => { clearInterval(waiting); $("title").textContent = m; $("title").style.cssText = "opacity:1;font-size:16px;letter-spacing:0"; throw new Error(m); };
 const stampMs = t => Date.UTC(+t.slice(0, 4), t.slice(4, 6) - 1, +t.slice(6, 8), +t.slice(8, 10), +t.slice(10, 12));
 let N, F, RECT, T0, TL; // the current data, see refresh()
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), ease = x => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
@@ -29,6 +30,7 @@ const hash = n => { const x = Math.sin(n * 127.1 + 11.7) * 43758.5453; return x 
 
 let W, H, dpr, u, px, T = 0, scan = 0, auto = 0, level = 1, heat = 0, prev = 0, mouse = null, lx = 0, ly = 0;
 let ICONS = null, pin = null, pinAt = 0, until = 0, running = false; // pin: the reading chosen with the wheel
+const LEAVE = .7; // seconds the name takes to leave
 let hot = null, hotAt = 0, centre = false, centreAt = 0, shut = false; // shut: closed with a click, until the pointer has left the middle
 
 // ---------- picture
@@ -139,6 +141,14 @@ function lock(s, t, time = .32) {
   if (calm || t >= time) return s;
   const done = Math.floor(t / time * s.length), tick = Math.floor(t * 30);
   return [...s].map((c, i) => i < done || !/[0-9A-Z]/i.test(c) ? c : "0123456789"[Math.floor(hash(i * 7 + tick * 13) * 10)]).join("");
+}
+const title = (t, time, gone = -1) => { // gone: seconds since the letters began to leave, each through a last digit, in the same order
+  const s = lock("NADIR", t, time), left = Math.floor(gone / LEAVE * s.length), tick = Math.floor(t * 30);
+  $("title").textContent = gone < 0 ? s : [...s].map((c, i) => i < left ? "\u00a0" : i === left && !calm ? "0123456789"[Math.floor(hash(i * 7 + tick * 13) * 10)] : c).join("");
+};
+{ // on a first run the wait is long, so the name also appears every three seconds
+  const t0 = performance.now(), spin = () => { const t = (performance.now() - t0) / 1000; t < 3 ? title(t, 1e9) : title(t % 3, .8); };
+  spin(); waiting = setInterval(spin, 33);
 }
 
 // ---------- live data
@@ -366,7 +376,7 @@ function draw(ts) {
     const s = (ts - auto) / 1000, r = ease((s - 6.3) / 3) * (1 - ease((s - 20.8) / 2));
     scan = clamp((s - 1.4) / 5, 0, 1.02); T = T0 + (TL - T0) * ease((s - 6.6) / 14);
     gx = Math.sin(s * .8) * r; gy = Math.cos(s * .6) * .7 * r; want = s > 21.6 && s < 21.6 + PAGES.reduce((n, p) => n + lasts(p), 0);
-    $("title").style.opacity = s < 1.3 ? 1 : 0;
+    const off = s - 1.15; if (off < LEAVE) title(s, .8, off); $("title").style.opacity = off < LEAVE ? 1 : 0; // letters lock one by one and leave the same way
     if (s > 21.8 + PAGES.reduce((n, p) => n + lasts(p), 0)) stop();
   } else {
     scan = Math.min(1.02, scan + dt / 4);
@@ -410,8 +420,8 @@ function draw(ts) {
   running = !!moving || ts < until; if (running) requestAnimationFrame(draw);
 }
 function wake(ms = 400) { if (!F) return; until = performance.now() + ms; if (!running) { running = true; prev = performance.now(); requestAnimationFrame(draw); } }
-function stop() { auto = 0; scan = 1.02; T = TL; $("title").style.opacity = 0; rest(); wake(); }
-async function play() { await Promise.all(F.map(prepare)); pin = null; shut = false; auto = performance.now(); wake(); }
+function stop() { clearInterval(waiting); auto = 0; scan = 1.02; T = TL; $("title").style.opacity = 0; rest(); wake(); }
+async function play() { await Promise.all(F.map(prepare)); clearInterval(waiting); pin = null; shut = false; auto = performance.now(); wake(); }
 function press() { // a click on empty desktop closes the centre, or ends the opening
   if (!auto && !centre) return;
   let icon = false; if (ICONS && mouse) eachIcon((i, x, y, e) => { if (mouse[0] > x - e * .2 && mouse[0] < x + e * 1.2 && mouse[1] > y && mouse[1] < y + e * 1.6) icon = true; });
