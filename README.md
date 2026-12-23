@@ -2,6 +2,8 @@
 
 这里的小工具，都是我为了解决日常生活中遇到的一些小麻烦写的。想法很简单，就是想 *make my life easier*。
 
+如果你有好点子，或者在使用中发现了什么问题，欢迎发邮件到 [hastroz929@gmail.com](mailto:hastroz929@gmail.com)，一起讨论。
+
 点击工具名称即可查看安装步骤和使用说明。
 
 ## [🎮 PS_DualSound](PS_DualSound/)
@@ -15,11 +17,6 @@
 打开应用就能查看当天的 NBA 赛程。比赛时间会根据公网 IP 所在的时区自动换算。点击一场比赛，可以查看双方的球员名单。
 
 想看某场比赛时，点 **+ Follow**，让应用在系统托盘里运行。开赛前 5 分钟，Windows 会弹出提醒。如果应用找到了可用的第三方直播链接，点 **Watch** 就能在浏览器里观看。
-
-## Contributors
-
-- [@visionZEH](https://github.com/visionZEH) — ToolLab 作者，负责工具设计、开发与维护。
-- [OpenAI Codex](https://openai.com/codex/) — AI 编程助手，协助开发和测试 NBA Stream Desktop，并整理工具使用说明。
 
 ## 许可协议
 
