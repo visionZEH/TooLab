@@ -1,0 +1,47 @@
+name: NADIR
+on:
+  push:
+    paths: ['NADIR/**', '.github/workflows/nadir.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+defaults:
+  run:
+    working-directory: NADIR
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: powershell -ExecutionPolicy Bypass -File windows\install.ps1 --build-only
+      - run: python -X utf8 update.py
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh mac/install.sh --build-only
+      - name: Fetch pictures of the default place
+        run: .venv/bin/python3 -X utf8 update.py
+      - name: Run it and look at the desktop
+        run: |
+          mkdir -p shots
+          open app/NADIR.app
+          for at in 1 2 3 4 5 6; do sleep 6; screencapture -x "shots/$at.png" || true; done
+          cat data/host.log
+          pgrep -x NADIR
+          grep -q 'page ready' data/host.log
+      - name: Open the first-run prompt
+        run: |
+          pkill -x NADIR; sleep 2
+          mv data/place.json place.keep
+          open app/NADIR.app; sleep 5; screencapture -x shots/prompt.png || true
+          pkill -x NADIR; mv place.keep data/place.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-screens
+          path: |
+            NADIR/shots
+            NADIR/data/host.log
