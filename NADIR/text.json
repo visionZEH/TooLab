@@ -1,0 +1,32 @@
+{
+  "menu": {
+    "replay": ["Replay opening", "重播开场"],
+    "update": ["Update now", "立即更新云图"],
+    "language": ["Language", "语言"],
+    "locate": ["Find my city by IP address...", "按 IP 定位城市..."],
+    "startWindows": ["Start with Windows", "开机启动"],
+    "startMac": ["Open at login", "登录时打开"],
+    "exit": ["Exit", "退出"]
+  },
+  "prompt": {
+    "heading": ["SHOW THE CLOUDS OVER YOUR CITY?", "显示你所在城市上空的云图？"],
+    "body": [
+      "If you agree, your public IP address is sent once to ipwho.is, an outside service, to estimate your city. NADIR does not store the address.\n\nThe city and its coordinates are saved only on this computer. The coordinates are sent to Open-Meteo to fetch the weather.\n\nThe result may be wrong, for example with a VPN. You can change it in data/place.json.",
+      "如果同意，你的公网 IP 会发送一次给外部服务 ipwho.is，用来估算你所在的城市。NADIR 不保存 IP。\n\n城市名和坐标只存在这台电脑上，其中坐标会发给 Open-Meteo 用来获取天气。\n\n结果可能不准，例如使用 VPN 时。你可以在 data/place.json 里修改。"
+    ],
+    "disclaimer": [
+      "Disclaimer: the pictures, weather, air quality and satellite positions are for viewing only. They may be late, missing or wrong, and come without any warranty. Do not rely on them for navigation, aviation, emergencies, health or other safety decisions.",
+      "免责声明：云图、天气、空气质量和卫星位置仅供观赏参考，可能延迟、缺失或有误，不提供任何保证。请勿用于航行、航空、防灾、健康等安全决策。"
+    ],
+    "agree": ["AGREE AND FIND MY CITY", "同意并定位"],
+    "tokyo": ["USE TOKYO", "先用东京"],
+    "cancel": ["CANCEL", "取消"]
+  },
+  "result": {
+    "showingTokyo": ["SHOWING TOKYO", "先显示东京"],
+    "kept": ["PLACE NOT CHANGED", "位置没有改变"],
+    "outside": ["Your city is outside the area Himawari-9 can see.", "你所在的城市不在向日葵 9 号能看到的范围内。"],
+    "failed": ["Your city could not be found.", "没能查到你所在的城市。"],
+    "ok": ["OK", "好"]
+  }
+}

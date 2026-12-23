@@ -4,11 +4,11 @@
 
 ![NADIR 运行动图：扫描开场、云的移动、中间的信息和红外热力图](images/nadir.webp)
 
-把你所在地上空的近实时卫星云图变成 Windows 桌面壁纸。画面嵌在桌面图标后面，每 10 分钟检查一次有没有新图。
+把你所在地上空的近实时卫星云图变成桌面壁纸，支持 Windows 和 Mac。画面嵌在桌面图标后面，每 10 分钟检查一次有没有新图。
 
 - 鼠标移到屏幕中心，显示天气、24 小时温度、风、空气质量、即将经过头顶的卫星和它的星下点。滚动滚轮可以切换，并停在选中的那一项。点击空白处关闭，鼠标离开中心再回来会重新打开。
 - 鼠标移到云上的小十字，查看这片云的速度、方向和走过的路径，画面同时换成同一时刻的红外热力图。
-- 桌面图标会有淡淡的阴影。程序只读取图标的位置和形状，不读取文件名。
+- 在 Windows 上，桌面图标会有淡淡的阴影。程序只读取图标的位置和形状，不读取文件名。
 
 ## 画面
 
@@ -27,28 +27,52 @@
 
 ## 安装
 
-需要 Windows 10/11、[.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)、Python 3 和 Microsoft Edge WebView2 Runtime。
+下载这个仓库，在 `NADIR` 文件夹里打开终端，运行对应系统的安装脚本。脚本会装好 Python 包，把程序编译到 `app/` 并启动。以后更新了代码，再运行一次就行。
+
+### Windows
+
+需要 Windows 10/11、[.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)、[Python 3](https://www.python.org/downloads/) 和 Microsoft Edge WebView2 Runtime。
 
 ```powershell
-pip install -r requirements.txt
-dotnet publish host -c Release -o app
-.\app\NADIR.exe
+powershell -ExecutionPolicy Bypass -File windows\install.ps1
 ```
 
-第一次运行要下载 14 小时的云图，大约需要两分钟。在系统托盘的 NADIR 图标上点右键，可以重播开场、立即更新、切换中英文、设置开机启动或退出。
+### Mac
+
+需要 macOS 13 或更新版本，以及苹果的命令行工具（`xcode-select --install`，自带 Python 3）。
+
+```sh
+sh mac/install.sh
+```
+
+Mac 版刚做出来，在 GitHub 的 Mac 上编译并启动过，还没有在日常使用的 Mac 上长期用过。它只铺满主显示器，没有图标阴影。
+
+### 安装之后
+
+第一次运行要下载 14 小时的云图，大约需要两分钟。在 Windows 系统托盘（右键）或 Mac 菜单栏的 NADIR 图标里，可以重播开场、立即更新、切换中英文、设置登录时启动或退出。
+
+## 项目结构
+
+| 路径 | 作用 | 使用方 |
+| --- | --- | --- |
+| `web/` | 画面和上面的所有内容 | 共用 |
+| `update.py` | 下载云图、计算云的移动、获取卫星轨道，经你同意后定位城市 | 共用 |
+| `text.json` | 菜单和提示窗的文字 | 共用 |
+| `windows/` | 把画面放到桌面图标后面，以及托盘菜单和安装脚本 | Windows |
+| `mac/` | 同样的功能，用 Swift 写的 macOS 版 | Mac |
 
 ## 位置与隐私
 
 <img src="images/prompt.png" width="450" alt="首次运行的定位和免责提示窗">
 
-第一次运行时，程序会用英文提示窗问你要不要定位。界面默认是英文，可以在托盘菜单的 Language 里换成中文。
+第一次运行时，程序会用英文提示窗问你要不要定位。界面默认是英文，可以在菜单的 Language 里换成中文。
 
 - **同意**：你的公网 IP 会发送一次给外部服务 [ipwho.is](https://ipwho.is/)，用来估算你所在的城市。结果可能不准，例如使用 VPN 时。NADIR 不保存 IP。
 - **不同意**：不会查询 IP 所在的城市，先显示东京。
 
 城市名和坐标只存在你电脑上的 `data/place.json` 里，其中坐标会发给 Open-Meteo 用来获取天气。和访问任何网站一样，下载云图、天气和轨道数据时，对应的服务也能看到你的 IP。
 
-以后想重新定位，在托盘菜单选 Find my city by IP address（中文菜单是“按 IP 定位城市”）。想手动指定，退出程序，修改 `data/place.json` 里的名称和经纬度，再重新打开。云图来自向日葵 9 号，只适用于亚太地区；定位到范围以外时，位置不会改变，第一次运行则显示东京。
+以后想重新定位，在菜单里选 Find my city by IP address（中文菜单是“按 IP 定位城市”）。想手动指定，退出程序，修改 `data/place.json` 里的名称和经纬度，再重新打开。云图来自向日葵 9 号，只适用于亚太地区；定位到范围以外时，位置不会改变，第一次运行则显示东京。
 
 ## 免责声明
 

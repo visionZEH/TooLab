@@ -1,8 +1,9 @@
 """Bring data/ up to date: satellite pictures, cloud movement and satellite orbits.
 
-Only what is new is downloaded, so this can run every ten minutes.
+Only what is new is downloaded, so this can run every ten minutes. Shared by the Windows and Mac programs.
+With --locate it instead sets the place from the public IP address; the programs ask the user first.
 """
-import io, json, math, os, sys, time, urllib.request
+import io, json, math, os, ssl, sys, time, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
@@ -14,19 +15,20 @@ SAT_LON, K = 140.7, 20466275 / 65536 * 180 / math.pi / 5500
 TILE = 688
 SLIDER = "https://slider.cira.colostate.edu/data"
 DATA = Path(__file__).parent / "data"
+DATA.mkdir(exist_ok=True)
 PLACE = DATA / "place.json"
-if not PLACE.exists():
-    DATA.mkdir(exist_ok=True)
-    PLACE.write_text('{"name": "TOKYO", "lat": 35.68, "lon": 139.69}', encoding="utf-8")
-HOME = json.loads(PLACE.read_text(encoding="utf-8"))
-NAME, LAT, LON = HOME["name"], HOME["lat"], HOME["lon"]
+HOME = json.loads(PLACE.read_text(encoding="utf-8")) if PLACE.exists() else {"name": "TOKYO", "lat": 35.68, "lon": 139.69}
+TLS = None
+if sys.platform == "darwin":  # Python from python.org does not use the certificates of macOS
+    import certifi
+    TLS = ssl.create_default_context(cafile=certifi.where())
 
 
 def get(url, tries=3):
     for i in range(tries):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "nadir-wallpaper"})
-            return urllib.request.urlopen(req, timeout=20).read()
+            return urllib.request.urlopen(req, timeout=20, context=TLS).read()
         except Exception:
             if i == tries - 1:
                 raise
@@ -49,7 +51,7 @@ def project(lat, lon):
 
 def mosaic(stamp, zoom, w, h, product="geocolor"):
     """Stitch the w x h pixels around the chosen place; returns the image and its rectangle on the full disk."""
-    n, (u, v) = 2 ** zoom, project(LAT, LON)
+    n, (u, v) = 2 ** zoom, project(HOME["lat"], HOME["lon"])
     x0, y0 = round(u * n * TILE - w / 2), round(v * n * TILE - h / 2)
     out = Image.new("RGB", (w, h))
     for r in range(max(0, y0 // TILE), min(n, (y0 + h - 1) // TILE + 1)):
@@ -233,7 +235,27 @@ def orbits():
     return json.loads(f.read_text(encoding="utf-8")) if f.exists() else []
 
 
+def locate():
+    """Set the place from the public IP address. Prints what happened: set, outside or failed."""
+    try:
+        r = js("https://ipwho.is/?fields=success,city,latitude,longitude")
+        city, lat, lon = r["city"], float(r["latitude"]), float(r["longitude"])
+        if not city:
+            raise ValueError("no city")
+    except Exception as e:
+        print("place not found:", e, file=sys.stderr)
+        return "failed"
+    # Within 60 degrees of the point on the equator below the satellite.
+    if math.cos(math.radians(lat)) * math.cos(math.radians(lon - SAT_LON)) < .5:
+        return "outside"
+    place = {"name": city.upper(), "lat": round(lat, 2), "lon": round(lon, 2)}
+    save(PLACE, lambda p: p.write_text(json.dumps(place, ensure_ascii=False), encoding="utf-8"))
+    return "set"
+
+
 def main():
+    if not PLACE.exists():
+        save(PLACE, lambda p: p.write_text(json.dumps(HOME), encoding="utf-8"))
     began, index = time.time(), DATA / "data.json"
     old = json.loads(index.read_text(encoding="utf-8")) if index.exists() else {}
     times = [str(t) for t in js(f"{SLIDER}/json/himawari/full_disk/geocolor/latest_times.json")["timestamps_int"]]
@@ -262,4 +284,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    print(locate()) if "--locate" in sys.argv else main()
