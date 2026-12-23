@@ -1,6 +1,6 @@
 # TooLab
 
-这里的小工具，都是我为了解决日常生活中遇到的一些小麻烦写的。想法很简单，就是想 *make my life easier*。
+*Trying make my life easier*。
 
 如果你有好点子，或者在使用中发现了什么问题，欢迎发邮件到 [hastroz929@gmail.com](mailto:hastroz929@gmail.com)，一起讨论。
 
