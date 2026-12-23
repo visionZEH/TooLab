@@ -55,7 +55,8 @@ sealed class Tray : NativeWindow, IDisposable
     readonly int taskbarCreated = Native.RegisterWindowMessage("TaskbarCreated");
     readonly List<(ToolStripMenuItem item, string en, string zh)> texts = [];
     static readonly string LanguageFile = Path.Combine(Program.Data, "language.txt");
-    bool zh;
+    ToolStripDropDown[] menus = [];
+    bool zh, asking;
     Wallpaper? wall;
     Process? update;
 
@@ -63,7 +64,7 @@ sealed class Tray : NativeWindow, IDisposable
     {
         CreateHandle(new CreateParams()); // hears when Explorer restarts
         ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
-        var menu = new ContextMenuStrip();
+        var menu = new ContextMenuStrip { Renderer = new MenuLook(), BackColor = Color.Black };
         ToolStripMenuItem Add(ToolStripItemCollection to, string en, string cn, Action act)
         {
             var item = new ToolStripMenuItem("", null, (_, _) => act());
@@ -78,6 +79,9 @@ sealed class Tray : NativeWindow, IDisposable
         var english = new ToolStripMenuItem("English", null, (_, _) => SetLanguage(false));
         var chinese = new ToolStripMenuItem("中文", null, (_, _) => SetLanguage(true));
         language.DropDownItems.AddRange([english, chinese]);
+        (language.DropDown.Renderer, language.DropDown.BackColor) = (menu.Renderer, Color.Black);
+        menus = [menu, language.DropDown];
+        Add(menu.Items, "Find my city by IP address...", "按 IP 定位城市...", Locate);
         var auto = Add(menu.Items, "Start with Windows", "开机启动", () => SetAutoStart(!AutoStart()));
         Add(menu.Items, "Exit", "退出", Quit);
         menu.Opening += (_, _) => { auto.Checked = AutoStart(); english.Checked = !zh; chinese.Checked = zh; };
@@ -91,7 +95,20 @@ sealed class Tray : NativeWindow, IDisposable
         SystemEvents.DisplaySettingsChanged += Moved;
         SystemEvents.PowerModeChanged += Woke;
         Show();
-        Refresh();
+        if (Place.Known) Refresh(); else ui.Post(_ => Locate(), null); // first run: ask before anything is looked up
+    }
+
+    async void Locate()
+    {
+        if (asking) return;
+        asking = true;
+        try
+        {
+            if (!await Place.Ask(zh)) return;
+            try { if (update is { HasExited: false }) { update.Kill(); update.WaitForExit(3000); } } catch (InvalidOperationException) { }
+            Refresh();
+        }
+        finally { asking = false; }
     }
 
     void Show()
@@ -106,6 +123,7 @@ sealed class Tray : NativeWindow, IDisposable
     {
         zh = chinese;
         foreach (var (item, en, cn) in texts) item.Text = zh ? cn : en;
+        foreach (var m in menus) m.Font = Style.Type(9, zh);
         File.WriteAllText(LanguageFile, zh ? "zh" : "en");
         wall?.Send(LanguageMessage());
     }
@@ -116,7 +134,7 @@ sealed class Tray : NativeWindow, IDisposable
     /// Run update.py out of sight; it does nothing when there is no newer picture.
     void Refresh()
     {
-        if (update is { HasExited: false }) return;
+        if (!Place.Known || update is { HasExited: false }) return;
         try
         {
             var p = new Process
