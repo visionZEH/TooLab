@@ -155,6 +155,7 @@ class App(QWidget):
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER,r'Software\Microsoft\Windows\CurrentVersion\Themes\Personalize') as k:
                 dark=not winreg.QueryValueEx(k,'AppsUseLightTheme')[0]
         except OSError:dark=True
+        if hasattr(self,'menu'):self.sync_menu_theme()
         if self.dark==dark:return
         self.dark=dark
         bg,surface,ink,soft,active,hover,bar=(
@@ -212,16 +213,55 @@ class App(QWidget):
         elif url:self.job(lambda:requests.get(url,timeout=7).content,draw,True)
     def shift(self,n):
         self.day=self.day+dt.timedelta(days=n) if n else self.local_now().date();self.refresh()
+    def sync_menu_theme(self):
+        import winreg
+        dark=self.dark
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,r'Software\Microsoft\Windows\CurrentVersion\Themes\Personalize') as key:
+                dark=not winreg.QueryValueEx(key,'SystemUsesLightTheme')[0]
+        except OSError:pass
+        font=QApplication.font('QMenu')
+        signature=(dark,font.toString())
+        if signature!=getattr(self,'menu_signature',None):
+            self.apply_menu_theme(dark,font)
+            self.menu_signature=signature
+
+    def apply_menu_theme(self,dark,font):
+        bg,fg,hover,edge,muted=(
+            ('#292929','#f5f5f5','#414141','#505050','#b8b8b8') if dark else
+            ('#fafafa','#171717','#e7e7e7','#d2d2d2','#686868'))
+        pad=max(4,QFontMetrics(font).height()//3)
+        css=f"""
+        QMenu {{background-color:{bg};color:{fg};border:1px solid {edge};padding:4px;}}
+        QMenu::item {{padding:{pad}px 32px {pad}px 14px;background-color:{bg};color:{fg};}}
+        QMenu::item:selected {{background-color:{hover};color:{fg};border-radius:4px;}}
+        QMenu::item:disabled {{color:{muted};}}
+        QMenu::separator {{height:1px;background-color:{edge};margin:4px 8px;}}
+        """
+        for menu in (self.menu,self.follows):
+            menu.setAttribute(Qt.WA_TranslucentBackground,False)
+            menu.setWindowOpacity(1.0)
+            menu.setFont(font)
+            palette=menu.palette()
+            for role,color in ((QPalette.Window,bg),(QPalette.Base,bg),(QPalette.Button,bg),
+                               (QPalette.Text,fg),(QPalette.ButtonText,fg),(QPalette.WindowText,fg),
+                               (QPalette.Highlight,hover),(QPalette.HighlightedText,fg)):
+                palette.setColor(role,QColor(color))
+            menu.setPalette(palette)
+            menu.setStyleSheet(css)
+
     def setup_tray(self):
         self.settings=QSettings('NBA Stream','Desktop')
         self.followed=json.loads(self.settings.value('followed','{}'))
         self.tray=QSystemTrayIcon(self.windowIcon(),self)
         self.tray.setToolTip('NBA Stream')
-        self.menu=QMenu(self)
+        self.menu=QMenu()
         self.menu.addAction('Open NBA Stream',self.restore)
         self.follows=self.menu.addMenu('Following')
         self.menu.addSeparator()
         self.menu.addAction('Quit',self.quit_app)
+        self.menu.aboutToShow.connect(self.sync_menu_theme)
+        self.sync_menu_theme()
         self.tray.setContextMenu(self.menu)
         self.tray.activated.connect(lambda reason:self.restore() if reason==QSystemTrayIcon.Trigger else None)
         self.tray.messageClicked.connect(self.open_alert)
@@ -305,6 +345,7 @@ class App(QWidget):
         if changed:self.update_follows()
 
     def quit_app(self):
+        self.menu.close()
         self.tray.hide()
         self.gen+=1
         self.pool.shutdown(wait=False,cancel_futures=True)
