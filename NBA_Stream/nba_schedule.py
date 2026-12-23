@@ -114,6 +114,10 @@ class App(QWidget):
         self.route=btn(actions,'',self.switch);self.route.hide();self.route.setToolTip('Switch stream')
         self.buttons=[btn(actions,'Watch',lambda:self.play('auto')),btn(actions,'Open in browser',lambda:self.play('web')),btn(actions,'Copy link',lambda:self.play('copy'))]
         self.buttons[0].setObjectName('watch');actions.setStretch(1,1)
+        self.open_event=None
+        self.spin=QTimer(self)
+        self.spin.setInterval(40)
+        self.spin.timeout.connect(self.animate_watch)
         self.verified={}
         for b in self.buttons:b.setEnabled(False)
         self.setup_tray()
@@ -418,6 +422,45 @@ class App(QWidget):
             self.buttons[0].setEnabled(True)
             self.note.setText('Automatic check 15 min before tip-off')
         if 'Final' in checks.values():self.note.setText('Game finished')
+        if self.open_event is not None:self.busy_watch()
+
+    def busy_watch(self):
+        button=self.buttons[0]
+        button.setEnabled(False)
+        button.setText('Opening…')
+        button.setToolTip(self.open_title)
+
+    def animate_watch(self):
+        import _winapi
+        if self.open_event is None:return
+        if (_winapi.WaitForSingleObject(self.open_event,0)==0 or
+            self.player_process.poll() is not None or time.monotonic()-self.started>75):
+            self.end_open()
+            return
+        icon=QPixmap(36,36)
+        icon.setDevicePixelRatio(2)
+        icon.fill(Qt.transparent)
+        painter=QPainter(icon)
+        painter.setRenderHint(QPainter.Antialiasing)
+        color=self.buttons[0].palette().color(QPalette.Disabled,QPalette.ButtonText)
+        painter.setPen(QPen(color,2,Qt.SolidLine,Qt.RoundCap))
+        angle=int((time.monotonic()-self.started)*360)%360
+        painter.drawArc(QRectF(2,2,14,14),-angle*16,270*16)
+        painter.end()
+        self.buttons[0].setIcon(QIcon(icon))
+
+    def end_open(self):
+        import _winapi
+        self.spin.stop()
+        if self.open_event is not None:_winapi.CloseHandle(self.open_event)
+        self.open_event=None
+        button=self.buttons[0]
+        button.setIcon(QIcon())
+        button.setToolTip('')
+        button.setText('Watch')
+        if self.rows:self.controls()
+        else:button.setEnabled(False)
+
     def switch(self):
         if len(self.available)>1:
             self.source=self.available[(self.available.index(self.source)+1)%len(self.available)];self.controls()
@@ -468,6 +511,7 @@ class App(QWidget):
         if offset:QTimer.singleShot(80,lambda:self.panel.verticalScrollBar().setValue(offset) if token==self.token else None)
         self.oldscroll=(None,0,0);fade(wrap)
     def play(self,mode):
+        if not self.rows or (mode=='auto' and self.open_event is not None):return
         g=self.rows[self.idx];s=self.source
         if mode=='auto' and 'On demand' in g['checks'].values():
             self.refresh(only=g['path'])
@@ -476,7 +520,23 @@ class App(QWidget):
         url=source_url(g,s)
         if mode=='web':webbrowser.open(url)
         elif mode=='copy':QApplication.clipboard().setText(url);self.progress.setText('Link copied')
-        else:subprocess.Popen([sys.executable]+([] if getattr(sys,'frozen',False) else [__file__])+['--player',url],creationflags=subprocess.CREATE_NO_WINDOW)
+        else:
+            import _winapi,uuid
+            token=uuid.uuid4().hex
+            self.open_title='Opening '+' @ '.join(g['names'])
+            self.started=time.monotonic()
+            try:
+                self.open_event=_winapi.CreateEventW(0,True,False,'Local\\NBAStream-'+token)
+                self.busy_watch()
+                cmd=[sys.executable]+([] if getattr(sys,'frozen',False) else [__file__])
+                self.player_process=subprocess.Popen(cmd+['--player',url],
+                    env=dict(os.environ,NBA_STREAM_OPEN_EVENT=token),creationflags=subprocess.CREATE_NO_WINDOW)
+                self.spin.start()
+                self.animate_watch()
+            except OSError:
+                self.end_open()
+                self.progress.setText('Could not open player. Try Watch again.')
+
     def closeEvent(self,event):
         if QSystemTrayIcon.isSystemTrayAvailable():
             event.ignore()

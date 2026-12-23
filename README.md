@@ -1,28 +1,21 @@
 # ToolLab
 
-一个小工具库：每个文件夹都是一个独立项目，有自己的说明和依赖，可以单独使用。
+这里收录了我自己写的 Windows 小工具。目前有两个，一个用来解决 PS5 手柄连接电脑后的声音和震动问题，另一个用来查 NBA 赛程、设置开赛提醒和看直播。
 
-*Some tools I developed just making my life easier. Each folder is an independent project.*
+点击下面的工具名称，就能看到对应的安装步骤和使用说明。两个工具可以分别安装。
 
-## 工具目录 Tools
+## [🎮 PS_DualSound](PS_DualSound/)
 
-| 项目 Project | 用途 Purpose | 平台 Platform |
-|---|---|---|
-| [🎮 PS_DualSound](PS_DualSound/) | DualSense 震动留在手柄，游戏声音分到任意音箱，支持有线和蓝牙<br>*Keep DualSense haptics on the pad, game audio on any speaker (USB & Bluetooth)* | Windows |
-| [🏀 NBA Stream Desktop](NBA_Stream/) | 查看 NBA 赛程和阵容，关注比赛并在开赛前 5 分钟收到提醒，检查直播线路<br>*NBA schedules, lineups, tip-off reminders and stream checks* | Windows |
+如果你用 DualSense 手柄在电脑上玩游戏，想用音箱播放游戏声音，同时保留手柄震动，可以使用这个工具。
 
-## 结构 Structure
+用 USB 连接时，它能保留游戏原生的触觉反馈。用蓝牙连接时，它会根据游戏声音产生震动。如果你想体验游戏专门为 DualSense 设计的触觉效果，请使用 USB 连接。
 
-```text
-ToolLab/
-├── README.md        工具目录
-├── LICENSE          所有项目共用的许可证
-├── NBA_Stream/
-└── PS_DualSound/    一个项目一个文件夹
-```
+## [🏀 NBA Stream Desktop](NBA_Stream/)
 
-添加新工具时，在根目录新建一个文件夹，放入代码和它自己的 README，再到上面的目录里加一行。
+打开应用就能查看当天的 NBA 赛程。比赛时间会根据公网 IP 所在的时区自动换算。点击一场比赛，可以查看双方的球员名单。
 
-## License
+想看某场比赛时，点 **+ Follow**，让应用在系统托盘里运行。开赛前 5 分钟，Windows 会弹出提醒。如果应用找到了可用的第三方直播链接，点 **Watch** 就能在浏览器里观看。
+
+## 许可协议
 
 [MIT](LICENSE)

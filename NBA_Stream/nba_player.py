@@ -185,6 +185,16 @@ class Fullscreen:
         return active
 
 
+def signal_opened():
+    import _winapi
+    token=os.environ.pop('NBA_STREAM_OPEN_EVENT','')
+    if not token:return
+    with suppress(OSError):
+        handle=_winapi.OpenEventW(2,False,'Local\\NBAStream-'+token)
+        try:_winapi.SetEvent(handle)
+        finally:_winapi.CloseHandle(handle)
+
+
 def run(url):
     from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
@@ -202,6 +212,7 @@ def run(url):
             cdp.send('Browser.setWindowBounds', {'windowId':window['windowId'],
                      'bounds':{'left':100,'top':80,'width':1100,'height':720}})
             page.bring_to_front()
+            signal_opened()
             fullscreen = Fullscreen(cdp, window["windowId"])
             actions = []
             while not page.is_closed():
@@ -220,6 +231,7 @@ def run(url):
 def main():
     try: run(sys.argv[1])
     except Exception as exc:
+        signal_opened()
         root=tk.Tk()
         root.withdraw()
         messagebox.showerror('Playback failed',str(exc)[:350])
