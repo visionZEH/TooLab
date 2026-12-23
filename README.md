@@ -16,6 +16,11 @@
 
 想看某场比赛时，点 **+ Follow**，让应用在系统托盘里运行。开赛前 5 分钟，Windows 会弹出提醒。如果应用找到了可用的第三方直播链接，点 **Watch** 就能在浏览器里观看。
 
+## Contributors
+
+- [@visionZEH](https://github.com/visionZEH) — ToolLab 作者，负责工具设计、开发与维护。
+- [OpenAI Codex](https://openai.com/codex/) — AI 编程助手，协助开发和测试 NBA Stream Desktop，并整理工具使用说明。
+
 ## 许可协议
 
 [MIT](LICENSE)
