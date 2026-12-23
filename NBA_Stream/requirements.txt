@@ -1,0 +1,5 @@
+PyQt5>=5.15,<6
+requests>=2.31
+playwright>=1.40
+tzdata
+pyinstaller>=6,<7
