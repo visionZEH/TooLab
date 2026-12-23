@@ -239,7 +239,7 @@ def main():
     times = [str(t) for t in js(f"{SLIDER}/json/himawari/full_disk/geocolor/latest_times.json")["timestamps_int"]]
     if old.get("place") == HOME and old["frames"][-1]["t"] == times[0] and "heat" in old["frames"][-1]:
         return print("already up to date", times[0])
-    if old and old.get("place") != HOME:  # pictures are cut around the place
+    if old.get("place") != HOME:  # pictures are cut around the place, so none can be kept
         for f in DATA.glob("2*"):
             f.unlink()
         old = {}
