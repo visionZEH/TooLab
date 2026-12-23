@@ -47,8 +47,8 @@ PS_DualSound 录下手柄声卡的输出，把 1/2 声道实时转发到你选�
 ## 安装和使用
 
 ```
-git clone https://github.com/visionZEH/ToolLab.git
-cd ToolLab/PS_DualSound
+git clone https://github.com/visionZEH/TooLab.git
+cd TooLab/PS_DualSound
 python -m pip install -r requirements.txt
 ```
 

@@ -1,4 +1,4 @@
-# ToolLab
+# TooLab
 
 这里的小工具，都是我为了解决日常生活中遇到的一些小麻烦写的。想法很简单，就是想 *make my life easier*。
 

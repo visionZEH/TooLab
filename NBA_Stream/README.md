@@ -7,8 +7,8 @@ Windows 桌面工具，用于查看 NBA 赛程、双方阵容和第三方直播�
 ## 1. 下载并解压
 
 1. 准备 Windows 电脑，安装 [Python 3.13](https://www.python.org/downloads/windows/) 和 Chrome 或 Edge。安装 Python 时勾选 **Add python.exe to PATH**，保留 Tcl/Tk 组件。
-2. [下载 ToolLab 源码 ZIP](https://github.com/visionZEH/ToolLab/archive/refs/heads/main.zip)，右键选择「全部解压」。压缩包包含整个工具库。
-3. 打开解压后的 **ToolLab-main → NBA_Stream**。确认能看到 `nba_schedule.py` 和 `requirements.txt`。公开仓库提供源码，想直接双击启动可按文末说明自行打包。
+2. [下载 TooLab 源码 ZIP](https://github.com/visionZEH/TooLab/archive/refs/heads/main.zip)，右键选择「全部解压」。压缩包包含整个工具库。
+3. 打开解压后的 **TooLab-main → NBA_Stream**。确认能看到 `nba_schedule.py` 和 `requirements.txt`。公开仓库提供源码，想直接双击启动可按文末说明自行打包。
 4. 在这个文件夹的地址栏输入 `powershell`，按回车。下面的命令都在这个窗口运行。
 
 ## 2. 首次安装依赖
