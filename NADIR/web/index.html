@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NADIR</title>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; background: #000; overflow: hidden; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; }
+  #title { position: fixed; inset: 0; display: grid; place-content: center; color: #fff; pointer-events: none; font: 300 32px "Cascadia Mono", Consolas, monospace; letter-spacing: .5em; text-indent: .5em; }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="title">NADIR</div>
+<script src="orbit.js"></script>
+<script src="satinfo.js"></script>
+<script>
+const $ = id => document.getElementById(id), O = Orbit, HOUR = 3600000, D = Math.PI / 180;
+const fail = m => { $("title").textContent = m; $("title").style.cssText = "opacity:1;font-size:16px;letter-spacing:0"; throw new Error(m); };
+const stampMs = t => Date.UTC(+t.slice(0, 4), t.slice(4, 6) - 1, +t.slice(6, 8), +t.slice(8, 10), +t.slice(10, 12));
+let N, F, RECT, T0, TL; // the current data, see refresh()
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), ease = x => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
+const pad = (n, w) => String(Math.round(n)).padStart(w, "0"), calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const ll = p => `${Math.abs(p.lat).toFixed(2)}°${p.lat < 0 ? "S" : "N"} ${Math.abs(p.lon).toFixed(2)}°${p.lon < 0 ? "W" : "E"}`;
+const bearing = (a, b) => (Math.atan2(Math.sin((b.lon - a.lon) * D) * Math.cos(b.lat * D), Math.cos(a.lat * D) * Math.sin(b.lat * D) - Math.sin(a.lat * D) * Math.cos(b.lat * D) * Math.cos((b.lon - a.lon) * D)) / D + 360) % 360;
+const hash = n => { const x = Math.sin(n * 127.1 + 11.7) * 43758.5453; return x - Math.floor(x); };
+
+let W, H, dpr, u, px, T = 0, scan = 0, auto = 0, level = 1, heat = 0, prev = 0, mouse = null, lx = 0, ly = 0;
+let ICONS = null, pin = null, pinAt = 0, until = 0, running = false; // pin: the reading chosen with the wheel
+let hot = null, hotAt = 0, centre = false, centreAt = 0, shut = false; // shut: closed with a click, until the pointer has left the middle
+
+// ---------- picture
+const gl = $("gl").getContext("webgl2", { antialias: false });
+if (!gl) fail("WebGL 2 is not available");
+const prog = gl.createProgram();
+for (const [type, src] of [[gl.VERTEX_SHADER, `#version 300 es
+in vec2 p;void main(){gl_Position=vec4(p,0.,1.);}`], [gl.FRAGMENT_SHADER, `#version 300 es
+precision highp float;
+uniform sampler2D a,b,fl,ov,sh,ir; uniform float range; uniform vec2 res,c; uniform vec4 ra,rb; uniform float s,m,scan,level,heat;
+out vec4 o;
+const vec3 Y=vec3(.3,.59,.11);
+vec2 q(vec2 uv,vec4 r){return (uv-r.xy)/r.zw;}
+vec2 at(vec2 px){return c+(px-res*.5)/res.y*s;}
+// Infrared: 0 is the warmest ground, 1 the coldest cloud top.
+vec3 ramp(float t){
+  const vec3 c[7]=vec3[7](vec3(.62,.05,.04),vec3(.93,.27,.08),vec3(.96,.68,.2),vec3(.74,.78,.7),vec3(.2,.66,.88),vec3(.14,.25,.82),vec3(.62,.3,.95));
+  const float p[7]=float[7](0.,.14,.28,.42,.56,.72,.9);
+  vec3 k=c[0]; for(int i=0;i<6;i++) k=mix(k,c[i+1],clamp((t-p[i])/(p[i+1]-p[i]),0.,1.)); return k;
+}
+void main(){
+  vec2 px=vec2(gl_FragCoord.x,res.y-gl_FragCoord.y), uv=at(px);
+  // Clouds travel along their measured movement between two photographs instead of fading.
+  vec2 f=(texture(fl,q(uv,ra)).rg*255.-128.)/127.*range, ua=q(uv,ra)-f*m, ub=q(uv,rb)+f*(1.-m);
+  vec3 k=mix(texture(a,ua).rgb,texture(b,ub).rgb,m);
+  k=mix(vec3(dot(k,Y)),k,1.14);
+  float soft=dot(mix(texture(a,ua,5.).rgb,texture(b,ub,5.).rgb,m),Y);
+  if(heat>0.){ vec3 w=ramp(texture(ir,ub).r); k=mix(k,w,heat); soft=mix(soft,dot(ramp(texture(ir,ub,4.).r),Y),heat); }
+  // Icon shadows: darken bright cloud, lift dark sea a little, so an icon separates from either.
+  float w=texture(sh,px/res).a;
+  k=mix(k,k*.22,w*smoothstep(.1,.28,soft)); k+=w*.09*(1.-smoothstep(.1,.28,soft));
+  k*=level; soft*=level; // the picture steps back while something is being read
+  float edge=floor(scan*res.y);
+  if(px.y>edge){ k=vec3(0.); soft=0.; } // black until the scan has passed
+  // The scan itself is one hard device-pixel line, no glow.
+  if(scan<1.&&scan>0.&&px.y>edge&&px.y<edge+1.) k=vec3(1.);
+  // Ink: pure green means "black over bright, white over dark"; every other colour is drawn as it is.
+  vec4 i=texture(ov,px/res);
+  float key=smoothstep(.6,.9,(i.g-max(i.r,i.b))/max(i.a,.001));
+  vec3 flat_=i.rgb/max(i.a,.001);
+  k=mix(k,mix(flat_,vec3(1.-step(.47,soft)),key),i.a);
+  o=vec4(k,1.);
+}`]]) {
+  const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh);
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) fail(gl.getShaderInfoLog(sh));
+  gl.attachShader(prog, sh);
+}
+gl.bindAttribLocation(prog, 0, "p"); gl.linkProgram(prog); gl.useProgram(prog);
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+const U = {}; for (const n of ["a", "b", "fl", "ov", "sh", "ir", "range", "res", "c", "ra", "rb", "s", "m", "scan", "level", "heat"]) U[n] = gl.getUniformLocation(prog, n);
+["a", "b", "fl", "ov", "sh", "ir"].forEach((n, i) => gl.uniform1i(U[n], i));
+function upload(src, mip) {
+  const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, t);
+  if (src) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, src);
+  for (const [k, v] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_MIN_FILTER, mip ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+  if (mip) gl.generateMipmap(gl.TEXTURE_2D);
+  return t;
+}
+async function prepare(f) {
+  if (!f.tex) {
+    const im = new Image(); im.src = "../data/" + f.img; await im.decode(); if (f.tex) return; f.tex = upload(im, true);
+    const c = document.createElement("canvas"); c.width = 320; c.height = 180; const g = c.getContext("2d", { willReadFrequently: true });
+    g.imageSmoothingQuality = "high"; g.drawImage(im, 0, 0, 320, 180); f.small = g.getImageData(0, 0, 320, 180).data;
+  }
+  if (f.flow && !f.move) { const v = new Image(); v.src = "../data/" + f.flow; await v.decode(); f.move ||= upload(v); }
+  if (f.heat && !f.warm) { const v = new Image(); v.src = "../data/" + f.heat; await v.decode(); f.warm ||= upload(v, true); }
+}
+const drop = f => { gl.deleteTexture(f.tex || null); gl.deleteTexture(f.move || null); gl.deleteTexture(f.warm || null); f.tex = f.move = f.warm = null; };
+// Between openings only the two newest pictures stay on the graphics card.
+const rest = () => { if (!auto && T >= TL) F.slice(0, -2).forEach(drop); };
+const inkTex = upload(null), shadeTex = upload(null), shade = document.createElement("canvas"), dark = shade.getContext("2d"), board = document.createElement("canvas"), ink = board.getContext("2d");
+function resize() {
+  dpr = Math.min(devicePixelRatio || 1, 2.5); W = innerWidth; H = innerHeight; u = clamp(H / 1080, .72, 1.5);
+  for (const c of [$("gl"), board]) { c.width = W * dpr; c.height = H * dpr; }
+  px = Math.max(1, Math.round(dpr * .7)) / dpr; gl.viewport(0, 0, $("gl").width, $("gl").height);
+  shade.width = W; shade.height = H; lit = false; sheets = null; wake();
+}
+
+// ---------- drawing: one line weight, whole pixels, no frames
+const WHITE = "#0f0" /* keyed in the shader: black or white, whichever reads */, RED = "#f00", snap = v => Math.round(v * dpr) / dpr;
+const hline = (x0, x1, y) => ink.fillRect(snap(Math.min(x0, x1)), snap(y), Math.abs(x1 - x0), px), vline = (x, y0, y1) => ink.fillRect(snap(x), snap(Math.min(y0, y1)), px, Math.abs(y1 - y0));
+const cross = (x, y, r) => { hline(x - r, x + r + px, y); vline(x, y - r, y + r + px); };
+const dot = (x, y, r = 1) => ink.fillRect(snap(x - r), snap(y - r), snap(r * 2), snap(r * 2));
+function ray(x0, y0, x1, y1) {
+  ink.beginPath(); ink.moveTo(x0, y0); ink.lineTo(x1, y1);
+  if (ink.fillStyle === "#ff0000") { ink.globalCompositeOperation = "destination-out"; ink.lineWidth = px * 3; ink.stroke(); ink.globalCompositeOperation = "source-over"; } // keep red pure where lines overlap
+  ink.strokeStyle = ink.fillStyle; ink.lineWidth = px; ink.stroke();
+}
+function text(s, x, y, size = 12, align = "left", weight = 400) {
+  ink.font = `${weight} ${size}px "Cascadia Mono",Consolas,"Microsoft YaHei UI",monospace`; ink.textAlign = align; ink.textBaseline = "alphabetic"; ink.fillText(s, snap(x), snap(y));
+}
+// The colour of the picture at a place on screen, from a small copy of the current photographs.
+let view = null;
+function under(x, y) {
+  const { a, b, m, cx, cy, s } = view, u0 = ((x - W / 2) / H * s + cx - RECT[0]) / RECT[2], v0 = ((y - H / 2) / H * s + cy - RECT[1]) / RECT[3];
+  const k = (clamp(Math.floor(v0 * 180), 0, 179) * 320 + clamp(Math.floor(u0 * 320), 0, 319)) * 4;
+  return [0, 1, 2].map(i => a.small[k + i] * (1 - m) + b.small[k + i] * m).map(v => v * level);
+}
+const lum = c => c[0] * .3 + c[1] * .59 + c[2] * .11, rgb = c => `rgb(${c.map(Math.round).join()})`;
+// The opposite colour of what lies beneath, pushed further apart in brightness so mid-greys still show.
+const inverse = c => rgb(lum(c) > 115 ? c.map(v => (255 - v) * .5) : c.map(v => 255 - v * .4));
+// Small text; the whole picture steps back while any is shown, so it needs no ground of its own.
+const print = (s, x, y, size = 12, align = "left") => { ink.fillStyle = WHITE; text(s, x, y, size, align); };
+// Characters spin and lock from left to right.
+function lock(s, t, time = .32) {
+  if (calm || t >= time) return s;
+  const done = Math.floor(t / time * s.length), tick = Math.floor(t * 30);
+  return [...s].map((c, i) => i < done || !/[0-9A-Z]/i.test(c) ? c : "0123456789"[Math.floor(hash(i * 7 + tick * 13) * 10)]).join("");
+}
+
+// ---------- live data
+const load = q => fetch(q).then(r => r.ok ? r.json() : null).catch(() => null);
+let now = {}, pass = null, feed = ["—"];
+async function weather() {
+  const q = `latitude=${N.place.lat}&longitude=${N.place.lon}`;
+  const [w, a] = await Promise.all([
+    load(`https://api.open-meteo.com/v1/forecast?${q}&current=temperature_2m,apparent_temperature,wind_speed_10m,wind_direction_10m&hourly=temperature_2m,apparent_temperature,precipitation_probability,wind_speed_10m,wind_direction_10m&forecast_hours=24&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=2`),
+    load(`https://air-quality-api.open-meteo.com/v1/air-quality?${q}&current=us_aqi,pm2_5,pm10`)]);
+  now = { w: w?.current, h: w?.hourly, d: w?.daily, a: a?.current };
+  const h = now.h; // the raw values that roll past between pages
+  const num = (v, w, d) => (v ?? 0).toFixed(d).padStart(w);
+  feed = [...(h ? h.time.map((t, i) => `${t.replace("T", " ")}  ${num(h.temperature_2m[i], 5, 1)}  ${num(h.wind_direction_10m[i], 3, 0)}  ${num(h.wind_speed_10m[i], 5, 1)}`) : []),
+    ...N.sats.slice(0, 60).map(s => `${pad(s.id, 5)}  ${num(s.i, 7, 3)}  ${num(s.raan, 7, 3)}  ${num(s.n, 8, 5)}`)];
+}
+// The next tracked satellite to pass within 300 km of directly overhead, looking three hours ahead.
+function nextPass(p) {
+  const t0 = Date.now(); let best = null;
+  for (const s of N.sats) {
+    if (s.n < 1.5) continue;
+    let last = 1e9;
+    for (let m = 0; m <= 360; m++) {
+      const t = t0 + m * 30000; if (best && t > best.t + 60000) break;
+      const g = O.locate(s, t), d = O.distance(p.lat, p.lon, g.lat, g.lon);
+      if (d > last && last < 300) { if (!best || t - 30000 < best.t) best = { s, t: t - 30000 }; break; }
+      last = d;
+    }
+  }
+  return best;
+}
+
+// ---------- centre: five kinds of reading, hard cuts, raw data rolling between them
+const label = (s, y, t) => { print(lock(s, t), W / 2, H / 2 + y * u, 15 * u, "center"); ink.fillStyle = WHITE; };
+// Levels of the US air quality index: upper limit, name, what it means.
+const AIR = [[50, ["GOOD", "良好"], ["Clean air, fine for everyone", "空气干净，适合所有人外出"]],
+  [100, ["MODERATE", "中等"], ["Fine for most, sensitive people may notice", "多数人没有影响，特别敏感的人留意"]],
+  [150, ["UNHEALTHY FOR SENSITIVE GROUPS", "对敏感人群不健康"], ["Children, elderly and asthmatics should ease off outdoors", "儿童、老人和哮喘患者减少户外剧烈活动"]],
+  [200, ["UNHEALTHY", "不健康"], ["Everyone should cut down on time outdoors", "所有人都应减少户外活动"]],
+  [300, ["VERY UNHEALTHY", "非常不健康"], ["Avoid exertion outdoors", "避免户外活动"]],
+  [Infinity, ["HAZARDOUS", "危险"], ["Stay indoors", "请留在室内"]]];
+const airLevel = v => v == null ? -1 : AIR.findIndex(a => v <= a[0]);
+const PAGES = [
+  { ok: () => now.w, draw(t) { // outside, right now
+    const w = now.w, d = (w.wind_direction_10m + 180) % 360, q = d * D, x = W / 2 + 214 * u, y = H / 2 - 8 * u, r = 34 * u;
+    ink.fillStyle = WHITE; const deg = pad(w.temperature_2m, 2); text(lock(deg, t, .4), W / 2, H / 2 + 44 * u, 150 * u, "center", 200);
+    const edge = W / 2 + ink.measureText(deg).width / 2; text("°", edge - 4 * u, H / 2 - 16 * u, 62 * u, "left", 300);
+    ray(x - Math.sin(q) * r, y + Math.cos(q) * r, x + Math.sin(q) * r, y - Math.cos(q) * r); dot(x + Math.sin(q) * r, y - Math.cos(q) * r, 3 * u); // where the wind is going
+    label(`${tr("FEELS LIKE", "体感")} ${w.apparent_temperature.toFixed(0)}°   ${tr("WIND", "风速")} ${w.wind_speed_10m.toFixed(0)} KM/H`, 92, t);
+    label(`${N.place.name}   ${tr("TOMORROW", "明天")} ${Math.round(now.d.temperature_2m_min[1])}–${Math.round(now.d.temperature_2m_max[1])}°`, 120, t);
+  } },
+  { ok: () => now.h, hold: 5.4, draw(t) { // next 24 hours: denser and taller lines are warmer
+    const h = now.h, v = h.temperature_2m, lo = Math.min(...v), hi = Math.max(...v), cw = 26 * u, x0 = W / 2 - cw * 12, y1 = H / 2 + 34 * u;
+    const warm = f => { const i = clamp(Math.floor(f), 0, v.length - 1), j = Math.min(i + 1, v.length - 1); return (v[i] + (v[j] - v[i]) * (f - i) - lo) / (hi - lo || 1); }, high = f => (46 + 62 * warm(f)) * u;
+    const run = (t - .4) / (this.hold - ROLL - .9), at = (pin ? Math.max(0, run) % 1 : clamp(run, 0, .9999)) * v.length, k = Math.floor(at);
+    ink.fillStyle = WHITE;
+    v.forEach((c, i) => { if (i / 24 > t / .3) return; const n = Math.round(2 + (c - lo) / (hi - lo || 1) * 9); for (let j = 0; j < n; j++) vline(x0 + (i + j / n) * cw, y1 - high(i + j / n), y1); });
+    h.time.forEach((s, i) => { // clock beneath, every three hours
+      const n = +s.slice(11, 13); if (n % 3) return; const x = x0 + i * cw; vline(x, y1 + 5 * u, y1 + (n ? 10 : 18) * u);
+      print(s.slice(11), x, y1 + 26 * u, 11.5 * u, "center"); if (!n) print(tr("TOMORROW", "明天"), x, y1 + 42 * u, 11.5 * u, "center");
+    });
+    for (const c of [hi, lo]) { const i = v.indexOf(c); print(`${c.toFixed(0)}°`, x0 + (i + .5) * cw, y1 - high(i) - 9 * u, 13 * u, "center"); }
+    ink.fillStyle = RED; const x = x0 + at * cw; for (const e of [0, px]) vline(x + e, y1 - 132 * u, y1 + 5 * u);
+    label(`${h.time[k].slice(11)}   ${v[k].toFixed(0)}°   ${tr("FEELS LIKE", "体感")} ${h.apparent_temperature[k].toFixed(0)}°   ${tr("WIND", "风速")} ${h.wind_speed_10m[k].toFixed(0)} KM/H   ${tr("RAIN", "降雨")} ${h.precipitation_probability[k] ?? 0}%`, 108, 9);
+  } },
+  { ok: () => now.h, draw(t) { // wind: one ray per hour, pointing where the air is going
+    const s = now.h.wind_speed_10m, d = now.h.wind_direction_10m, top = Math.max(20, ...s), cy = H / 2 - 30 * u, R = 104 * u;
+    ink.fillStyle = WHITE; for (let a = 0; a < 360; a += 10) { const r = a % 90 ? 6 : 14, q = a * D; ink.fillStyle = inverse(under(W / 2 + Math.sin(q) * R, cy - Math.cos(q) * R)); ray(W / 2 + Math.sin(q) * R, cy - Math.cos(q) * R, W / 2 + Math.sin(q) * (R + r * u), cy - Math.cos(q) * (R + r * u)); }
+    for (let i = 23; i >= 0; i--) {
+      if (i / 24 > t / .35) continue; const q = (d[i] + 180) * D, r = s[i] / top * R, x = W / 2 + Math.sin(q) * r, y = cy - Math.cos(q) * r;
+      ink.fillStyle = i ? WHITE : RED; ray(W / 2, cy, x, y); dot(x, y, i ? 1 : 2);
+    }
+    ink.fillStyle = WHITE; label(`${tr("WIND", "风速")} ${now.w.wind_speed_10m.toFixed(0)} KM/H   ${tr("TOWARD", "去向")} ${pad((now.w.wind_direction_10m + 180) % 360, 3)}°`, 118, t);
+  } },
+  { ok: () => now.a?.pm2_5 != null, draw(t) { // fine particles: every dot is 0.02 µg in a cubic metre
+    const n = Math.min(4000, Math.round(now.a.pm2_5 / .02)), seed = calm || t > .5 ? 0 : 1 + Math.floor(t * 20), cy = H / 2 - 24 * u;
+    ink.fillStyle = WHITE;
+    for (let i = 0; i < n; i++) { const a = hash(i + seed * 991) * 6.2832, r = Math.pow(hash(i * 3.7 + 5 + seed), 1.7) * 250 * u; const x = W / 2 + Math.cos(a) * r, y = cy + Math.sin(a) * r * .42; ink.fillStyle = inverse(under(x, y)); dot(x, y, 1.25 * u); }
+    const k = airLevel(now.a.us_aqi); if (k < 0) return label(`PM2.5 ${now.a.pm2_5.toFixed(1)} µg/m³`, 118, t);
+    ink.fillStyle = WHITE; text(tr(...AIR[k][1]), W / 2, H / 2 + 122 * u, 34 * u, "center", 300);
+    for (let i = 0; i < AIR.length; i++) { ink.fillStyle = i === k ? RED : WHITE; const x = W / 2 + (i - 3) * 40 * u; for (let j = 0; j < (i === k ? 3 : 1); j++) hline(x + 3 * u, x + 37 * u, H / 2 + 142 * u + j * px); } // six levels, the current one in red
+    label(tr(...AIR[k][2]), 172, t); label(`AQI ${now.a.us_aqi}   PM2.5 ${now.a.pm2_5.toFixed(1)} µg/m³`, 196, t);
+  } },
+  { ok: () => pass, hold: 7, draw(t) { // tracked satellites around this sky, the next one overhead in red
+    const cy = H / 2 - 50 * u, R = 118 * u, far = 3000, at = Date.now(); let n = 0;
+    ink.fillStyle = WHITE; cross(W / 2, cy, 5 * u);
+    [...N.sats.filter(s => s !== pass.s), pass.s].forEach(s => {
+      if (s.n < 1.5) return; const g = O.locate(s, at), d = O.distance(N.place.lat, N.place.lon, g.lat, g.lon), next = s === pass.s;
+      if (d > far && !next) return; n++;
+      const b = bearing(N.place, g) * D, r = Math.min(d / far, 1.25) * R * clamp(t / .3, 0, 1), x = W / 2 + Math.sin(b) * r * 1.7, y = cy - Math.cos(b) * r;
+      ink.fillStyle = next ? RED : WHITE; ray(W / 2, cy, x, y); cross(x, y, 4 * u);
+    });
+    const min = Math.round((pass.t - at) / 60000);
+    const i = satAbout(pass.s);
+    label(`${pass.s.name}   ${min > 0 ? tr(`OVERHEAD IN ${min} MIN`, `${min} 分钟后经过头顶`) : tr("OVERHEAD NOW", "正在经过头顶")}`, 112, t);
+    label(i.what, 136, t); label(`${tr("", "属于")}${i.owner}   ${i.from}`, 160, t);
+  } },
+  { ok: () => pass, hold: 7, wide: true, draw(t) { // the nadir: the ground point straight below that satellite, right now
+    const at = Date.now(), g = O.locate(pass.s, at), go = clamp(t / .3, 0, 1), X = lon => (lon + 180) / 360 * W, Y = lat => (90 - lat) / 180 * H;
+    const put = (lon, lat, r) => { const x = X(lon), y = Y(lat); if (Math.abs(x - W / 2) > 300 * u || Math.abs(y - H / 2) > 62 * u) dot(x, y, r); }; // the middle is for the reading
+    ink.fillStyle = WHITE; // the whole Earth unrolled across the screen, a dot every 10 degrees, a cross every 30
+    for (let lat = -80; lat <= 80; lat += 10) for (let lon = -170; lon <= 170; lon += 10) lat % 30 || lon % 30 ? put(lon, lat, .6 * u) : Math.abs(X(lon) - W / 2) > 300 * u || Math.abs(Y(lat) - H / 2) > 62 * u ? cross(X(lon), Y(lat), 4 * u) : 0;
+    for (let m = -48; m <= 48 * go; m += .5) { const q = O.locate(pass.s, at + m * 60000); if (m <= 0 || Math.floor(m * 2) % 4 < 2) put(q.lon, q.lat, m <= 0 ? 1.6 * u : .8 * u); } // solid where it was, broken where it will be
+    const hx = X(N.place.lon), hy = Y(N.place.lat); cross(hx, hy, 10 * u); print(N.place.name, hx + 14 * u, hy + 20 * u, 12 * u);
+    ink.fillStyle = RED; const x = X(g.lon), y = Y(g.lat); hline(x - x * go, x + (W - x) * go, y); vline(x, y - y * go, y + (H - y) * go); dot(x, y, 4 * u);
+    const say = (v, n, a, b) => `${Math.abs(v).toFixed(3).padStart(n, "0")}°${v < 0 ? b : a}`;
+    ink.fillStyle = WHITE; text(`${say(g.lat, 6, "N", "S")}  ${say(g.lon, 7, "E", "W")}`, W / 2, H / 2 + 8 * u, 40 * u, "center", 300);
+    label(`${tr(`NADIR OF ${pass.s.name}   ALTITUDE`, `${pass.s.name} 的星下点   高度`)} ${g.alt.toFixed(0)} KM`, 42, t);
+  } }];
+const HOLD = 3.4, lasts = p => p.hold || HOLD, ROLL = calm ? 0 : .42;
+let wide = false; // a reading that takes the whole screen; the cloud points make way
+function drawCentre(t) {
+  wide = false;
+  const list = PAGES.filter(p => p.ok()); if (!list.length) { ink.fillStyle = WHITE; return label("NO DATA", 0, 9); }
+  if (pin && list.includes(pin)) return wide = !!pin.wide, pin.draw((performance.now() - pinAt) / 1000);
+  let k = 0, q = t % list.reduce((n, p) => n + lasts(p), 0); while (q >= lasts(list[k])) q -= lasts(list[k++]);
+  if (q < ROLL) {
+    // One block of equal columns, centred as a whole, with a red mark on either side.
+    const step = 17 * u, row = Math.floor(q * 46) + k * 31, rows = Array.from({ length: 13 }, (_, i) => feed[(row + i) % feed.length]);
+    const long = Math.max(...feed.map(f => f.length)); ink.font = `400 ${12 * u}px "Cascadia Mono",Consolas,monospace`; const half = ink.measureText("0".repeat(long)).width / 2;
+    rows.forEach((f, i) => print(f, W / 2 - half, H / 2 + (i - 6) * step + 4 * u, 12 * u));
+    ink.fillStyle = RED; hline(W / 2 - half - 84 * u, W / 2 - half - 14 * u, H / 2); hline(W / 2 + half + 14 * u, W / 2 + half + 84 * u, H / 2); return;
+  }
+  wide = !!list[k].wide; list[k].draw(q - ROLL);
+}
+
+// The wheel steps through the readings, and the one it stops on stays.
+function turn(way) {
+  if (!centre) return; const list = PAGES.filter(p => p.ok()); if (!list.length) return;
+  let k = list.indexOf(pin);
+  if (k < 0) { let q = ((prev - centreAt) / 1000) % list.reduce((n, p) => n + lasts(p), 0); k = 0; while (q >= lasts(list[k])) q -= lasts(list[k++]); }
+  pin = list[(k + way + list.length) % list.length]; pinAt = performance.now(); wake();
+}
+let rolled = 0, rolledAt = 0;
+function wheel(d) { // a touchpad sends many small steps, a mouse wheel one large one
+  const n = performance.now(); if (n - rolledAt > 250 || d * rolled < 0) rolled = 0; rolledAt = n; rolled += d;
+  if (Math.abs(rolled) >= 60) { turn(Math.sign(rolled)); rolled = 0; }
+}
+
+// ---------- points: cloud features followed from photograph to photograph. Speed and heading are
+// measured from how far each one moved, not taken from a forecast.
+const spot = (t, k) => O.unproject(RECT[0] + t.p[k * 2] * RECT[2], RECT[1] + t.p[k * 2 + 1] * RECT[3]);
+function reading(t, at) {
+  const n = t.p.length / 2, k = clamp(Math.floor(at), 0, n - 2), g = spot(t, k), h = spot(t, k + 1); if (!g || !h) return null;
+  const m = at - k, p = { lat: g.lat + (h.lat - g.lat) * m, lon: g.lon + (h.lon - g.lon) * m };
+  return { ...p, speed: O.distance(g.lat, g.lon, h.lat, h.lon) / ((F[t.i + k + 1].ms - F[t.i + k].ms) / HOUR), dir: bearing(g, h), away: O.distance(p.lat, p.lon, N.place.lat, N.place.lon) };
+}
+function drawPoints(at0, ts, screen) {
+  const seen = [];
+  N.tracks.forEach((t, id) => {
+    const n = t.p.length / 2, at = at0 - t.i; if (at < 0 || at > n - 1) return;
+    const k = Math.min(Math.floor(at), n - 2), m = at - k, [x, y] = screen(t.p[k * 2] + (t.p[k * 2 + 2] - t.p[k * 2]) * m, t.p[k * 2 + 1] + (t.p[k * 2 + 3] - t.p[k * 2 + 1]) * m);
+    if (centre && (wide || Math.abs(x - W / 2) < 300 * u && Math.abs(y - H / 2) < 180 * u)) return; // make way for the centre
+    seen.push({ t, id, at, x, y });
+  });
+  let near = null;
+  if (mouse && !centre && !shut) for (const o of seen) { o.d = Math.hypot(o.x - mouse[0], o.y - mouse[1]); if (o.d < (hot === o.t ? 46 : 32) * u && (!near || o.d < near.d)) near = o; }
+  if ((near?.t || null) !== hot) { hot = near?.t || null; hotAt = ts; }
+  for (const o of seen) if (o !== near) { // each cross takes the inverse of the picture beneath it
+    ink.fillStyle = inverse(under(o.x, o.y)); const r = 7 * u, w = 2 * px;
+    ink.fillRect(snap(o.x - r), snap(o.y) - px / 2, r * 2, w); ink.fillRect(snap(o.x) - px / 2, snap(o.y - r), w, r * 2);
+  }
+  const d = near && reading(near.t, near.at); if (!d) return;
+  const t = (ts - hotAt) / 1000, { x, y } = near, [hx, hy] = screen(.5, .5);
+  // Axes through the point, a line home, and the path this cloud has actually taken.
+  ink.fillStyle = RED; const g = 9 * u, go = calm ? 1 : clamp(t / .12, 0, 1);
+  hline(x - g, x - g - (x - g) * go, y); hline(x + g, x + g + (W - x - g) * go, y); vline(x, y - g, y - g - (y - g) * go); vline(x, y + g, y + g + (H - y - g) * go);
+  ink.fillStyle = WHITE; dot(x, y, 2 * u); ray(hx, hy, hx + (x - hx) * go, hy + (y - hy) * go); cross(hx, hy, 6 * u);
+  for (let k = 0; k <= Math.floor(near.at); k++) dot(...screen(near.t.p[k * 2], near.t.p[k * 2 + 1]), 1);
+  const left = x + 210 * u > W, up = y + 80 * u > H, ax = left ? x - 14 * u : x + 14 * u, ay = up ? y - 50 * u : y + 24 * u;
+  [`${pad(near.id, 3)}  ${ll(d)}`, `${d.speed.toFixed(1)} KM/H  ${pad(d.dir % 360, 3)}°`, `${N.place.name} ${d.away.toFixed(0)} KM`, ...(heat ? [tr("INFRARED  BLUE = COLD", "红外图  越蓝越冷")] : [])].forEach((s, i) => print(lock(s, t, .22), ax, ay + i * 17 * u, 12 * u, left ? "right" : "left"));
+}
+
+// ---------- the scan line's position: latitude and longitude where it meets the left edge
+function drawScan(edge, toGround) {
+  const g = scan > 0 && toGround(0, edge); if (!g) return;
+  const lon = ((g.lon + 540) % 360) - 180, say = (v, a, b) => `${Math.abs(v).toFixed(3)}°${v < 0 ? b : a}`;
+  ink.fillStyle = "#fff"; text(`${say(g.lat, "N", "S")}  ${say(lon, "E", "W")}`, 14 * u, edge + 17 * u, 11.5 * u);
+}
+
+// ---------- desktop icons, sent by the desktop program: place and outline only, never names.
+// The light stays at the upper left, so the shadows are drawn once and then left alone.
+let lit = false;
+async function setIcons(m) {
+  const one = await Promise.all(m.art.map(async src => { if (!src) return null; const im = new Image(); im.src = src; await im.decode().catch(() => 0); return im.naturalWidth ? im : null; }));
+  ICONS = { ...m, one }; sheets = null; lit = false; wake();
+}
+function eachIcon(fn) { const e = ICONS.icon / dpr; ICONS.at.forEach(([x, y, k], i) => fn(i, x / dpr, y / dpr, e, k)); }
+function stamp(c, k, x, y, e) { // outline and a strip where the caption goes
+  if (ICONS.one[k]) c.drawImage(ICONS.one[k], x, y, e, e); else c.fillRect(x + e * .12, y + e * .12, e * .76, e * .76);
+  c.globalAlpha = .7; c.fillRect(x - e * .12, y + e * 1.12, e * 1.24, e * .24); c.globalAlpha = 1;
+}
+// Each icon's outline at rising softness, prepared once: the shadow disperses as it leaves the icon.
+const SOFT = [[.08, .13], [.14, .11], [.21, .09], [.3, .07], [.4, .05]]; // blur as a share of icon size, strength
+let sheets = null;
+function softSheets() {
+  const size = ICONS.icon / dpr, cell = Math.ceil(size * 3.4), n = ICONS.one.length;
+  sheets = { cell, at: SOFT.map(([b]) => {
+    const c = document.createElement("canvas"), one = document.createElement("canvas"); c.width = cell * 10; c.height = cell * Math.ceil(n / 10); one.width = one.height = cell;
+    const g = c.getContext("2d"), o = one.getContext("2d"); g.filter = `blur(${b * size}px)`;
+    for (let k = 0; k < n; k++) { o.clearRect(0, 0, cell, cell); stamp(o, k, (cell - size) / 2, (cell - size) / 2, size); g.drawImage(one, k % 10 * cell, Math.floor(k / 10) * cell); }
+    return c;
+  }) };
+}
+function drawShade() {
+  if (!ICONS || lit) return false;
+  lit = true; dark.clearRect(0, 0, W, H); if (!ICONS.at.length) return true;
+  if (!sheets) softSheets();
+  const { cell } = sheets;
+  eachIcon((i, x, y, e, k) => {
+    SOFT.forEach(([, strength], j) => {
+      const go = .3 * e * j / (SOFT.length - 1); dark.globalAlpha = strength;
+      dark.drawImage(sheets.at[j], k % 10 * cell, Math.floor(k / 10) * cell, cell, cell, x + (e - cell) / 2 + .6 * go, y + (e - cell) / 2 + .8 * go, cell, cell);
+    });
+  });
+  dark.globalAlpha = 1;
+  return true;
+}
+
+function draw(ts) {
+  const dt = Math.min(.1, Math.max(0, ts - prev) / 1000); prev = ts;
+  let gx = 0, gy = 0, want = false;
+  if (auto) {
+    // Under a minute: scan, night to day, then every centre reading in turn.
+    const s = (ts - auto) / 1000, r = ease((s - 6.3) / 3) * (1 - ease((s - 20.8) / 2));
+    scan = clamp((s - 1.4) / 5, 0, 1.02); T = T0 + (TL - T0) * ease((s - 6.6) / 14);
+    gx = Math.sin(s * .8) * r; gy = Math.cos(s * .6) * .7 * r; want = s > 21.6 && s < 21.6 + PAGES.reduce((n, p) => n + lasts(p), 0);
+    $("title").style.opacity = s < 1.3 ? 1 : 0;
+    if (s > 21.8 + PAGES.reduce((n, p) => n + lasts(p), 0)) stop();
+  } else {
+    scan = Math.min(1.02, scan + dt / 4);
+    if (T < TL) { T = Math.min(TL, T + dt * Math.max((TL - T) * .9, 60000)); if (T === TL) rest(); } // drift into a newly arrived picture
+  }
+  if (mouse) {
+    gx = clamp(mouse[0] / W * 2 - 1, -1, 1); gy = clamp(mouse[1] / H * 2 - 1, -1, 1);
+    const off = Math.hypot((mouse[0] - W / 2) / 1.5, mouse[1] - H / 2) / H; if (off > .17) shut = false;
+    if (!auto) want = !shut && off < (centre ? .17 : .13);
+  } else shut = false;
+  if (want !== centre) { centre = want; centreAt = ts; pinAt = performance.now(); host?.postMessage({ centre }); }
+  const k = 1 - Math.exp(-dt * 1.5); lx += ((calm ? 0 : gx) - lx) * k; ly += ((calm ? 0 : gy) - ly) * k;
+
+  let i = 0; while (i < F.length - 2 && (F[i + 1].ms <= T || !F[i].tex || !F[i].move || !F[i + 1].tex)) i++;
+  const a = F[i], b = F[i + 1], m = clamp((T - a.ms) / (b.ms - a.ms), 0, 1);
+  // Framed tightly enough that the edge of the Earth stays out of the corners. The camera slides by less
+  // than 1% of the screen, uncovering real picture; any more and the view stops feeling like it is seen from orbit.
+  const s = Math.min(RECT[3], RECT[2] * H / W) * .84, reach = s * .007;
+  const cx = RECT[0] + RECT[2] / 2 + lx * Math.min(reach * 1.4, (RECT[2] - s * W / H) / 2 * .98), cy = RECT[1] + RECT[3] / 2 + ly * Math.min(reach, (RECT[3] - s) / 2 * .98);
+
+  ink.setTransform(dpr, 0, 0, dpr, 0, 0); ink.clearRect(0, 0, W, H);
+  view = { a, b, m, cx, cy, s };
+  if (scan < 1) drawScan(Math.floor(scan * H * dpr) / dpr, (x, y) => O.unproject((x - W / 2) / H * s + cx, (y - H / 2) / H * s + cy));
+  else {
+    drawPoints(i + m, ts, (x, y) => [(RECT[0] + x * RECT[2] - cx) / s * H + W / 2, (RECT[1] + y * RECT[3] - cy) / s * H + H / 2]);
+    if (centre) drawCentre((ts - centreAt) / 1000);
+  }
+  // Reading steps the picture back; following one cloud also turns it to infrared, taken at the same moment.
+  const quick = 1 - Math.exp(-dt * 9), warm = hot && b.warm && T >= TL;
+  level += ((warm ? .5 : centre || hot ? .36 : 1) - level) * quick; heat += ((warm ? 1 : 0) - heat) * quick; if (heat < .002) heat = 0;
+  const shaded = drawShade();
+  [a.tex, b.tex, a.move, inkTex, shadeTex, b.warm || null].forEach((t, n) => { gl.activeTexture(gl.TEXTURE0 + n); gl.bindTexture(gl.TEXTURE_2D, t); });
+  gl.activeTexture(gl.TEXTURE4);
+  if (shaded || !shadeTex.ready) { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, shade); shadeTex.ready = true; }
+  gl.activeTexture(gl.TEXTURE3); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, board); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+  gl.uniform1f(U.range, N.flowRange); gl.uniform2f(U.res, $("gl").width, $("gl").height); gl.uniform2f(U.c, cx, cy); gl.uniform1f(U.s, s);
+  gl.uniform4fv(U.ra, a.rect); gl.uniform4fv(U.rb, b.rect); gl.uniform1f(U.m, m); gl.uniform1f(U.scan, scan); gl.uniform1f(U.level, level); gl.uniform1f(U.heat, heat);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  // Nothing left to move: stop drawing until something happens.
+  const moving = auto || scan < 1.02 || T < TL || centre || hot || Math.abs(level - 1) > .002 || shaded || Math.hypot(gx - lx, gy - ly) > .004;
+  running = !!moving || ts < until; if (running) requestAnimationFrame(draw);
+}
+function wake(ms = 400) { if (!F) return; until = performance.now() + ms; if (!running) { running = true; prev = performance.now(); requestAnimationFrame(draw); } }
+function stop() { auto = 0; scan = 1.02; T = TL; $("title").style.opacity = 0; rest(); wake(); }
+async function play() { await Promise.all(F.map(prepare)); pin = null; shut = false; auto = performance.now(); wake(); }
+function press() { // a click on empty desktop closes the centre, or ends the opening
+  if (!auto && !centre) return;
+  let icon = false; if (ICONS && mouse) eachIcon((i, x, y, e) => { if (mouse[0] > x - e * .2 && mouse[0] < x + e * 1.2 && mouse[1] > y && mouse[1] < y + e * 1.6) icon = true; });
+  if (icon) return; shut = true; if (auto) stop(); wake();
+}
+const point = p => { if (String(p) === String(mouse)) return; mouse = p; wake(); };
+addEventListener("resize", resize);
+addEventListener("error", e => { running = false; host?.postMessage({ log: `${e.message} ${e.lineno}` }); }); // the next event starts drawing again
+addEventListener("keydown", e => { if (e.key === "p") play(); else if (e.key === "Escape" && auto) stop(); });
+if (new URLSearchParams(location.search).get("lang") === "zh") LANG = 1;
+const host = window.chrome?.webview;
+if (host) host.addEventListener("message", ({ data: m }) => { // everything the desktop program reports, in device pixels
+  if (m.type === "pointer") point(m.at && [m.at[0] / dpr, m.at[1] / dpr]);
+  else if (m.type === "wheel") wheel(m.by);
+  else if (m.type === "press") press();
+  else if (m.type === "icons") setIcons(m);
+  else if (m.type === "replay") play();
+  else if (m.type === "language") { LANG = m.zh ? 1 : 0; wake(); }
+  else if (m.type === "refresh") refresh();
+}); else {
+  addEventListener("pointermove", e => point([e.clientX, e.clientY]));
+  document.documentElement.addEventListener("pointerleave", () => point(null));
+  addEventListener("pointerdown", e => { if (e.button === 0) press(); });
+  addEventListener("wheel", e => wheel(e.deltaMode ? e.deltaY * 40 : e.deltaY), { passive: true });
+}
+
+// Take in data/data.json. Pictures already loaded are kept; the view then drifts on to the new one.
+let busy = false;
+const plan = () => { pass = nextPass(N.place); };
+async function refresh() {
+  if (busy) return; busy = true;
+  try {
+    const d = await fetch("../data/data.json?" + Date.now(), { cache: "no-store" }).then(r => r.ok ? r.json() : null).catch(() => null);
+    if (!d || d.captured === N?.captured) return;
+    const old = F || [], first = !F, list = d.frames.map(f => { const o = old.find(o => o.img === f.img); if (o) o.heat = f.heat; if (o && o.flow !== f.flow) { gl.deleteTexture(o.move || null); o.move = null; o.flow = f.flow; } return o || { ...f, ms: stampMs(f.t) }; });
+    const from = first ? 0 : T, jump = first || list.at(-1).ms - from > 2 * HOUR || from < list[0].ms || d.place.name !== N.place.name;
+    await Promise.all(list.filter((f, i) => auto || jump || i >= list.length - 2 || f.ms > from - HOUR).map(prepare));
+    N = d; F = list; RECT = F.at(-1).rect; T0 = F[0].ms; TL = F.at(-1).ms; setTimeout(plan, 500);
+    old.filter(f => !F.includes(f)).forEach(drop); hot = null;
+    if (jump) { weather(); T = TL; calm ? stop() : await play(); }
+    wake();
+  } finally { busy = false; }
+}
+(async () => {
+  resize(); await refresh(); window.ready = performance.now();
+  setInterval(refresh, 60000); setInterval(() => N && weather(), 15 * 60000);
+  setInterval(() => { if (N && (!pass || Date.now() > pass.t + 60000)) plan(); }, 30000);
+  host?.postMessage({ ready: true });
+})();
+</script>
+</body>
+</html>
