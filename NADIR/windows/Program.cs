@@ -28,6 +28,10 @@ static class Program
         catch (IOException) { }
     }
 
+    /// update.py, run out of sight.
+    public static ProcessStartInfo Python(string option = "") =>
+        new("python", "-X utf8 update.py " + option) { WorkingDirectory = Root, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+
     [STAThread]
     static void Main(string[] args)
     {
@@ -53,7 +57,7 @@ sealed class Tray : NativeWindow, IDisposable
     readonly SynchronizationContext ui;
     readonly System.Windows.Forms.Timer clock = new() { Interval = 10 * 60 * 1000 };
     readonly int taskbarCreated = Native.RegisterWindowMessage("TaskbarCreated");
-    readonly List<(ToolStripMenuItem item, string en, string zh)> texts = [];
+    readonly List<(ToolStripMenuItem item, string key)> texts = [];
     static readonly string LanguageFile = Path.Combine(Program.Data, "language.txt");
     ToolStripDropDown[] menus = [];
     bool zh, asking;
@@ -65,25 +69,25 @@ sealed class Tray : NativeWindow, IDisposable
         CreateHandle(new CreateParams()); // hears when Explorer restarts
         ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
         var menu = new ContextMenuStrip { Renderer = new MenuLook(), BackColor = Color.Black };
-        ToolStripMenuItem Add(ToolStripItemCollection to, string en, string cn, Action act)
+        ToolStripMenuItem Add(string key, Action act)
         {
             var item = new ToolStripMenuItem("", null, (_, _) => act());
-            to.Add(item);
-            texts.Add((item, en, cn));
+            menu.Items.Add(item);
+            texts.Add((item, key));
             return item;
         }
-        Add(menu.Items, "Replay opening", "重播开场", () => wall?.Send("{\"type\":\"replay\"}"));
-        Add(menu.Items, "Update now", "立即更新云图", Refresh);
+        Add("replay", () => wall?.Send("{\"type\":\"replay\"}"));
+        Add("update", Refresh);
         menu.Items.Add(new ToolStripSeparator());
-        var language = Add(menu.Items, "Language", "语言", () => { });
+        var language = Add("language", () => { });
         var english = new ToolStripMenuItem("English", null, (_, _) => SetLanguage(false));
         var chinese = new ToolStripMenuItem("中文", null, (_, _) => SetLanguage(true));
         language.DropDownItems.AddRange([english, chinese]);
         (language.DropDown.Renderer, language.DropDown.BackColor) = (menu.Renderer, Color.Black);
         menus = [menu, language.DropDown];
-        Add(menu.Items, "Find my city by IP address...", "按 IP 定位城市...", Locate);
-        var auto = Add(menu.Items, "Start with Windows", "开机启动", () => SetAutoStart(!AutoStart()));
-        Add(menu.Items, "Exit", "退出", Quit);
+        Add("locate", Locate);
+        var auto = Add("startWindows", () => SetAutoStart(!AutoStart()));
+        Add("exit", Quit);
         menu.Opening += (_, _) => { auto.Checked = AutoStart(); english.Checked = !zh; chinese.Checked = zh; };
         SetLanguage(File.Exists(LanguageFile) && File.ReadAllText(LanguageFile).Trim() == "zh");
         icon.Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
@@ -105,6 +109,7 @@ sealed class Tray : NativeWindow, IDisposable
         try
         {
             if (!await Place.Ask(zh)) return;
+            asking = false;
             try { if (update is { HasExited: false }) { update.Kill(); update.WaitForExit(3000); } } catch (InvalidOperationException) { }
             Refresh();
         }
@@ -122,7 +127,7 @@ sealed class Tray : NativeWindow, IDisposable
     void SetLanguage(bool chinese)
     {
         zh = chinese;
-        foreach (var (item, en, cn) in texts) item.Text = zh ? cn : en;
+        foreach (var (item, key) in texts) item.Text = Words.Say("menu", key, zh);
         foreach (var m in menus) m.Font = Style.Type(9, zh);
         File.WriteAllText(LanguageFile, zh ? "zh" : "en");
         wall?.Send(LanguageMessage());
@@ -134,12 +139,12 @@ sealed class Tray : NativeWindow, IDisposable
     /// Run update.py out of sight; it does nothing when there is no newer picture.
     void Refresh()
     {
-        if (!Place.Known || update is { HasExited: false }) return;
+        if (asking || update is { HasExited: false }) return;
         try
         {
             var p = new Process
             {
-                StartInfo = new("python", "-X utf8 update.py") { WorkingDirectory = Program.Root, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true },
+                StartInfo = Program.Python(),
                 EnableRaisingEvents = true,
             };
             p.OutputDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) Program.Log(e.Data); };

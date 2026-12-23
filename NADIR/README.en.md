@@ -4,14 +4,14 @@
 
 ![NADIR in motion: the opening scan, moving clouds, the readings in the middle and the infrared view](images/nadir.webp)
 
-Near-real-time satellite clouds over your part of the world, as a Windows desktop wallpaper. It sits behind your desktop icons and checks for a new picture every 10 minutes.
+Near-real-time satellite clouds over your part of the world, as a desktop wallpaper for Windows and Mac. It sits behind your desktop icons and checks for a new picture every 10 minutes.
 
 NADIR is named after the point on the ground directly below a satellite.
 
 - Move the pointer to the middle of the screen to see the weather, the next 24 hours of temperature, wind, air quality, the next satellite to pass overhead and the point directly below it. Scroll to switch between them; it stays on the one you choose. Click an empty spot to close it. Move the pointer away and back to open it again.
 - Move the pointer to a small cross on a cloud to see that cloud's speed, direction and path. The picture changes to the infrared view from the same moment.
-- Desktop icons cast a faint shadow. The program reads only their positions and shapes, never file names.
-- On-screen text, the location prompt and the tray menu are available in English and Chinese.
+- On Windows, desktop icons cast a faint shadow. The program reads only their positions and shapes, never file names.
+- On-screen text, the location prompt and the menu are available in English and Chinese.
 
 ## Screens
 
@@ -30,15 +30,39 @@ The place shown is Tokyo.
 
 ## Install
 
-You need Windows 10 or 11, the [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0), Python 3 and the Microsoft Edge WebView2 Runtime. There is no Mac version.
+Download this repository, open a terminal in the `NADIR` folder and run the installer for your system. It installs the Python packages, builds the program into `app/` and starts it. Run it again after an update.
+
+### Windows
+
+You need Windows 10 or 11, the [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0), [Python 3](https://www.python.org/downloads/) and the Microsoft Edge WebView2 Runtime.
 
 ```powershell
-pip install -r requirements.txt
-dotnet publish host -c Release -o app
-.\app\NADIR.exe
+powershell -ExecutionPolicy Bypass -File windows\install.ps1
 ```
 
-The first run downloads 14 hours of pictures and takes about two minutes. Right-click the NADIR icon in the system tray to replay the opening, update now, change the language, start with Windows or exit.
+### Mac
+
+You need macOS 13 or later and Apple's command line tools (`xcode-select --install`), which include Python 3.
+
+```sh
+sh mac/install.sh
+```
+
+The Mac version is new. It has been built and started on GitHub's Macs, but not yet used on an everyday one. It covers the main display and has no icon shadows.
+
+### After installing
+
+The first run downloads 14 hours of pictures and takes about two minutes. Use the NADIR icon in the Windows system tray (right-click) or the Mac menu bar to replay the opening, update now, change the language, start NADIR when you log in or exit.
+
+## How it is organised
+
+| Path | What it does | Used by |
+| --- | --- | --- |
+| `web/` | The picture and everything drawn on it | both |
+| `update.py` | Downloads pictures, cloud movement and orbits, and finds your city if you agree | both |
+| `text.json` | Wording of the menu and the prompts | both |
+| `windows/` | Puts the page behind the desktop icons, tray menu, installer | Windows |
+| `mac/` | The same for macOS, in Swift | Mac |
 
 ## Location and privacy
 
@@ -51,7 +75,7 @@ The first time it runs, NADIR asks whether to find your city.
 
 The city and its coordinates are saved only on your computer, in `data/place.json`. The coordinates are sent to Open-Meteo to fetch the weather. As with any website, the services that supply the pictures, weather and orbits can see your IP address when NADIR downloads from them.
 
-To look up your city again, choose "Find my city by IP address" in the tray menu. To set a place yourself, exit, edit the name, latitude and longitude in `data/place.json`, then open NADIR again. The pictures come from Himawari-9, so only places in the Asia-Pacific region work. If the city found is outside that area, the place stays as it was, or Tokyo on the first run.
+To look up your city again, choose "Find my city by IP address" in the menu. To set a place yourself, exit, edit the name, latitude and longitude in `data/place.json`, then open NADIR again. The pictures come from Himawari-9, so only places in the Asia-Pacific region work. If the city found is outside that area, the place stays as it was, or Tokyo on the first run.
 
 ## Disclaimer
 

@@ -1,4 +1,6 @@
 data/
 app/
-host/bin/
-host/obj/
+.venv/
+__pycache__/
+windows/bin/
+windows/obj/
