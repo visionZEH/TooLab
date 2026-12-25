@@ -24,6 +24,8 @@ static class Native
     [DllImport("user32", CharSet = CharSet.Unicode)] public static extern int GetClassName(nint h, [Out] char[] name, int max);
     [DllImport("user32")] public static extern bool RegisterRawInputDevices(ref RawDevice d, uint n, int size);
     [DllImport("user32")] public static extern int GetRawInputData(nint raw, uint command, [Out] byte[] data, ref int size, int head);
+    [DllImport("user32")] public static extern nint RegisterPowerSettingNotification(nint h, ref Guid setting, uint flags);
+    [DllImport("user32")] public static extern bool UnregisterPowerSettingNotification(nint registration);
     [DllImport("shell32")] public static extern int SHCreateItemFromIDList(nint id, ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object item);
     [DllImport("gdi32", EntryPoint = "GetObjectW")] public static extern int GetObject(nint h, int size, ref Bitmap info);
     [DllImport("gdi32")] public static extern int GetBitmapBits(nint h, int size, [Out] byte[] bits);
