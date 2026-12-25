@@ -35,7 +35,15 @@ let hot = null, hotAt = 0, centre = false, centreAt = 0, shut = false; // shut: 
 
 // ---------- picture
 const gl = $("gl").getContext("webgl2", { antialias: false });
-if (!gl) fail("WebGL 2 is not available");
+// The graphics driver can restart and take the picture with it. Then load the page again, straight to the
+// newest picture without the opening, and wait longer if it keeps happening.
+const again = !!sessionStorage.lost;
+function recover() {
+  const n = Date.now(), soon = n - (+sessionStorage.lost || 0) < 60000; sessionStorage.lost = n;
+  window.chrome?.webview?.postMessage({ log: "graphics lost, loading again" }); setTimeout(() => location.reload(), soon ? 60000 : 2000);
+}
+$("gl").addEventListener("webglcontextlost", recover, { once: true });
+if (!gl) { if (again) recover(); fail(again ? "" : "WebGL 2 is not available"); }
 const prog = gl.createProgram();
 for (const [type, src] of [[gl.VERTEX_SHADER, `#version 300 es
 in vec2 p;void main(){gl_Position=vec4(p,0.,1.);}`], [gl.FRAGMENT_SHADER, `#version 300 es
@@ -369,6 +377,7 @@ function drawShade() {
 }
 
 function draw(ts) {
+  if (gl.isContextLost()) { running = false; return; }
   const dt = Math.min(.1, Math.max(0, ts - prev) / 1000); prev = ts;
   let gx = 0, gy = 0, want = false;
   if (auto) {
@@ -471,11 +480,11 @@ async function refresh() {
     const d = await fetch("../data/data.json?" + Date.now(), { cache: "no-store" }).then(r => r.ok ? r.json() : null).catch(() => null);
     if (!d || d.captured === N?.captured) return;
     const old = F || [], first = !F, list = d.frames.map(f => { const o = old.find(o => o.img === f.img); if (o) o.heat = f.heat; if (o && o.flow !== f.flow) { gl.deleteTexture(o.move || null); o.move = null; o.flow = f.flow; } return o || { ...f, ms: stampMs(f.t) }; });
-    const from = first ? 0 : T, jump = first || from < list[0].ms || d.place.name !== N.place.name;
-    await Promise.all(list.filter((f, i) => auto || jump || i >= list.length - 2 || f.ms > from - HOUR).map(prepare));
+    const from = first ? 0 : T, quiet = first && again, jump = first || from < list[0].ms || d.place.name !== N.place.name;
+    await Promise.all(list.filter((f, i) => auto || jump && !quiet || i >= list.length - 2 || f.ms > from - HOUR).map(prepare));
     N = d; F = list; RECT = F.at(-1).rect; T0 = F[0].ms; TL = F.at(-1).ms; recap = null; setTimeout(plan, 500);
     old.filter(f => !F.includes(f)).forEach(drop); hot = null;
-    if (jump) { weather(); T = TL; calm ? stop() : await play(); }
+    if (jump) { weather(); T = TL; calm || quiet ? stop() : await play(); }
     else if (TL - from > HOUR) weather();
     catchUp();
   } finally { busy = false; }
