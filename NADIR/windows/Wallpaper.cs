@@ -9,10 +9,11 @@ namespace Nadir;
 sealed class Wallpaper : Form
 {
     readonly WebView2 view = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.Black };
-    readonly System.Windows.Forms.Timer pointer = new() { Interval = 15 }, icons = new() { Interval = 3000 };
+    readonly System.Windows.Forms.Timer pointer = new() { Interval = 15 }, icons = new() { Interval = 3000 }, sight = new() { Interval = 400 };
     readonly DesktopIcons desktop = new();
     Point last = new(int.MinValue, 0);
-    bool over, ready, wheel;
+    bool over, ready, wheel, seen = true, lit = true;
+    nint power;
     long moved, looked;
     string sent = "";
     public Func<string>? Greeting; // sent whenever the page has just loaded
@@ -27,7 +28,10 @@ sealed class Wallpaper : Form
         Controls.Add(view);
         pointer.Tick += (_, _) => Pointer();
         icons.Tick += (_, _) => { if (over) Icons(); };
+        sight.Tick += (_, _) => Sight();
         Attach();
+        var display = new Guid("6fe69556-704a-47a0-8f24-c28d936fda47"); // the display turning off and on
+        power = Native.RegisterPowerSettingNotification(Handle, ref display, 0);
         Start();
     }
 
@@ -96,7 +100,7 @@ sealed class Wallpaper : Form
     void Heard(string json)
     {
         var m = JsonDocument.Parse(json).RootElement;
-        if (m.TryGetProperty("ready", out _)) { ready = true; if (Greeting != null) Send(Greeting()); sent = ""; last = new(int.MinValue, 0); Icons(); pointer.Start(); icons.Start(); }
+        if (m.TryGetProperty("ready", out _)) { ready = true; if (Greeting != null) Send(Greeting()); sent = ""; last = new(int.MinValue, 0); Icons(); seen = true; pointer.Start(); icons.Start(); sight.Start(); }
         if (m.TryGetProperty("centre", out var c)) Wheel(c.GetBoolean());
         if (m.TryGetProperty("log", out var l)) Program.Log("page: " + l);
     }
@@ -120,6 +124,20 @@ sealed class Wallpaper : Form
         else if (over) Send("{\"type\":\"pointer\",\"at\":null}");
         if (on && !over) Icons();
         over = on;
+    }
+
+    /// Tell the page when the desktop goes out of sight, behind windows or with the display off, and when it is back.
+    void Sight()
+    {
+        var b = Screen.PrimaryScreen!.Bounds;
+        var free = 0;
+        if (lit && Native.GetCursorPos(out _)) // fails while the sign-in screen is up
+            for (var i = 0; i < 12; i++)
+                if (OnDesktop(new(b.X + b.Width * (2 * (i % 4) + 1) / 8, b.Y + b.Height * (2 * (i / 4) + 1) / 6))) free++;
+        var now = free >= (seen ? 2 : 4); // a third of the screen counts as back; a last corner still counts as there
+        if (now == seen) return;
+        seen = now;
+        Send($"{{\"type\":\"seen\",\"on\":{(now ? "true" : "false")}}}");
     }
 
     static bool OnDesktop(Point p)
@@ -165,12 +183,13 @@ sealed class Wallpaper : Form
                 if ((buttons & 1) != 0) Send("{\"type\":\"press\"}");
             }
         }
+        if (m.Msg == 0x218 && m.WParam == 0x8013) lit = Marshal.ReadInt32(m.LParam, 20) != 0; // follows the setting and its length
         base.WndProc(ref m);
     }
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { ready = false; pointer.Dispose(); icons.Dispose(); if (wheel) Wheel(false); view.Dispose(); }
+        if (disposing) { ready = false; pointer.Dispose(); icons.Dispose(); sight.Dispose(); if (power != 0) Native.UnregisterPowerSettingNotification(power); if (wheel) Wheel(false); view.Dispose(); }
         base.Dispose(disposing);
     }
 }
