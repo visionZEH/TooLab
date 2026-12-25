@@ -5,7 +5,7 @@ import WebKit
 final class Wallpaper: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKURLSchemeHandler {
     private let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
     private var view: WKWebView!
-    private var ready = false, centre = false, over = false
+    private var ready = false, centre = false, over = false, seen = true, lit = true
     private var last = NSPoint(x: -1, y: -1), moved = 0.0, looked = 0.0
     private var monitors: [Any] = []
     var greeting: () -> [String: Any] = { [:] } // sent whenever the page has just loaded
@@ -40,7 +40,11 @@ final class Wallpaper: NSObject, WKScriptMessageHandler, WKNavigationDelegate, W
             guard let self, self.centre, self.over else { return }
             self.send(["type": "press"])
         }) { monitors.append(m) }
+        for (name, on) in [(NSWorkspace.screensDidSleepNotification, false), (NSWorkspace.screensDidWakeNotification, true)] {
+            NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.lit = on }
+        }
         look()
+        sight()
     }
 
     /// Cover the main display.
@@ -63,6 +67,7 @@ final class Wallpaper: NSObject, WKScriptMessageHandler, WKNavigationDelegate, W
         if said["ready"] != nil {
             Files.log("page ready")
             ready = true
+            seen = true
             send(greeting())
             last = NSPoint(x: -1, y: -1)
         }
@@ -102,7 +107,7 @@ final class Wallpaper: NSObject, WKScriptMessageHandler, WKNavigationDelegate, W
         if ready, p != last || now - looked > 0.5, let screen = NSScreen.screens.first {
             last = p
             looked = now
-            let on = screen.frame.contains(p) && uncovered(CGPoint(x: p.x, y: screen.frame.maxY - p.y), screen.frame.size)
+            let on = screen.frame.contains(p) && uncovered(CGPoint(x: p.x, y: screen.frame.maxY - p.y), screen.frame.size, windows())
             if on {
                 let k = screen.backingScaleFactor // the page expects device pixels
                 send(["type": "pointer", "at": [(p.x - screen.frame.minX) * k, (screen.frame.maxY - p.y) * k]])
@@ -113,9 +118,25 @@ final class Wallpaper: NSObject, WKScriptMessageHandler, WKNavigationDelegate, W
         DispatchQueue.main.asyncAfter(deadline: .now() + (over && now - moved < 2 ? 0.016 : 0.06)) { [weak self] in self?.look() }
     }
 
+    /// Tell the page when the desktop goes out of sight, behind windows or with the display off, and when it is back.
+    private func sight() {
+        if ready, let size = NSScreen.screens.first?.frame.size {
+            let list = lit ? windows() : nil
+            let free = (0..<12).filter { uncovered(CGPoint(x: size.width * CGFloat(2 * ($0 % 4) + 1) / 8, y: size.height * CGFloat(2 * ($0 / 4) + 1) / 6), size, list) }.count
+            let now = free >= (seen ? 2 : 4) // a third of the screen counts as back; a last corner still counts as there
+            if now != seen {
+                seen = now
+                send(["type": "seen", "on": now])
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.sight() }
+    }
+
+    private func windows() -> [[String: Any]]? { CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] }
+
     /// True when the frontmost window at this point belongs to the desktop. Only places and levels are read, never titles.
-    private func uncovered(_ p: CGPoint, _ screen: CGSize) -> Bool {
-        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else { return false }
+    private func uncovered(_ p: CGPoint, _ screen: CGSize, _ list: [[String: Any]]?) -> Bool {
+        guard let list else { return false }
         for w in list {
             guard let level = w[kCGWindowLayer as String] as? Int, let box = w[kCGWindowBounds as String] as? NSDictionary,
                   let r = CGRect(dictionaryRepresentation: box), r.contains(p) else { continue }
