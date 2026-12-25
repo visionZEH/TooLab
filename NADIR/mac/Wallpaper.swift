@@ -122,7 +122,14 @@ final class Wallpaper: NSObject, WKScriptMessageHandler, WKNavigationDelegate, W
     private func sight() {
         if ready, let size = NSScreen.screens.first?.frame.size {
             let list = lit ? windows() : nil
-            let free = (0..<12).filter { uncovered(CGPoint(x: size.width * CGFloat(2 * ($0 % 4) + 1) / 8, y: size.height * CGFloat(2 * ($0 / 4) + 1) / 6), size, list) }.count
+            var free = 0
+            for row in 0..<3 {
+                for column in 0..<4 {
+                    let x: CGFloat = size.width * (CGFloat(column) + 0.5) / 4
+                    let y: CGFloat = size.height * (CGFloat(row) + 0.5) / 3
+                    if uncovered(CGPoint(x: x, y: y), size, list) { free += 1 }
+                }
+            }
             let now = free >= (seen ? 2 : 4) // a third of the screen counts as back; a last corner still counts as there
             if now != seen {
                 seen = now
