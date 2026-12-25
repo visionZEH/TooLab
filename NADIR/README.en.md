@@ -10,6 +10,7 @@ NADIR is named after the point on the ground directly below a satellite.
 
 - Move the pointer to the middle of the screen to see the weather, the next 24 hours of temperature, wind, air quality, the next satellite to pass overhead and the point directly below it. Scroll to switch between them; it stays on the one you choose. Click an empty spot to close it. Move the pointer away and back to open it again.
 - Move the pointer to a small cross on a cloud to see that cloud's speed, direction and path. The picture changes to the infrared view from the same moment.
+- Come back to the desktop after half an hour or more and the clouds flow from the moment you left to now, in 3 to 7 seconds. Click an empty spot to skip. While windows cover the desktop, nothing is drawn.
 - On Windows, desktop icons cast a faint shadow. The program reads only their positions and shapes, never file names.
 - On-screen text, the location prompt and the menu are available in English and Chinese.
 
